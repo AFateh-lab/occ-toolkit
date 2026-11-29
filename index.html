@@ -2069,7 +2069,7 @@ window.__noExpire=function(){ try{ return localStorage.getItem('occ_no_expire')!
 /* The daily route, named once. Both Simple mode and the tab-collapse script read
    this; when they each kept their own copy they drifted, and the app started
    ejecting people from pages it had just offered them. */
-window.__SIMPLE_CORE=['dash','placed','trade','mycoins','chart','kpi','backtest','gaps','swing','best6','lossrev','pairs'];
+window.__SIMPLE_CORE=['dash','summary','final','placed','trade','mycoins','chart','kpi','backtest','gaps','swing','best6','lossrev','pairs'];
 /* settings fold away by default and the disclaimer keeps one line until asked */
 (function(){
   function ready(){
@@ -2392,7 +2392,9 @@ window.__SIMPLE_CORE=['dash','placed','trade','mycoins','chart','kpi','backtest'
 </div>
 <div class="cmdnav">
   <div class="cmdtab on" data-cm="dash">Dashboard</div>
+  <div class="cmdtab" data-cm="summary" title="One line per coin: what all the indicators and bots say, in plain words">🧭 Summary</div>
   <div class="tabdiv"></div>
+  <div class="cmdtab" data-cm="final">🗳 Final signals</div>
   <div class="cmdtab" data-cm="placed">⭐ VIP FINAL</div>
   <div class="cmdtab" data-cm="swing">📡 Swing</div>
   <div class="cmdtab" data-cm="best6">🎯 Calibrated Signals</div>
@@ -16952,6 +16954,7 @@ window.__staleCls=function(sym){ const at=trPx[sym]&&trPx[sym].at; return at&&Da
 /* read-only handles for the Check panel and for testing the fill rules on a copy */
 window.__feTouch=function(od,b){ return feTouch(od,b); };
 window.__feApply=function(t,sym,bars,span,live,notes){ return feApply(t,sym,bars,span,live,notes); };
+window.__feApplyGap=function(t,sym,bars,notes){ feGapFill=function(){ return true; }; try{ return feApply(t,sym,bars,0,true,notes); } finally { feGapFill=null; } };   /* for checks: a live pass over positions nobody watched */
 function trLiq(e,dir,L){return dir==='LONG'?e*(1-1/L+MMR):e*(1+1/L-MMR)}
 function trUPnl(pos,mark){const units=pos.notional/pos.entry;
   return (pos.dir==='LONG'?mark-pos.entry:pos.entry-mark)*units}
@@ -17005,6 +17008,7 @@ const FE_EPS = 0.0005, FE_MAXMOVE = 0.05;
 /* managed exits (break-even / trail / half, set per order as od.exit) are supported — 🔍 Loss review reads this flag */
 const FE_EXIT_MGMT = true;
 let feBusy = false, feLastRun = 0;
+let feGapFill = null;   /* set around a live check: says which positions were NOT watched (page asleep, no candles) — see the stop fill */
 function feKind(dir, limit, ref) {
   if (!(ref > 0) || !(limit > 0)) return 'LIMIT';
   if (Math.abs(limit - ref) / ref <= FE_EPS) return 'MARKET';
@@ -17366,8 +17370,19 @@ function feApply(t, sym, bars, span, live, notes) {
       /* the stop sits between entry and liquidation, so it is reached first */
       if (slHit || (liqHit && useSl && pos.sl && (L ? pos.sl > pos.liq : pos.sl < pos.liq))) {
         /* a stop is a market order once touched: if the candle (or the live price) is already past it, it fills there, not at the stop */
-        const exit = L ? Math.min(pos.sl, b.o) : Math.max(pos.sl, b.o), fee = pos.notional * TFEE(), pnl = (L ? exit - pos.entry : pos.entry - exit) * (pos.notional / pos.entry) - fee;
-        t.closed.unshift(Object.assign({}, pos, { exit, closedAt, pnl, how: 'STOP LOSS', stopKind: pos.sl0 && pos.sl !== pos.sl0 ? (pos.exitLog && pos.exitLog.some(e => e.kind === 'trail') ? 'trail' : 'be') : undefined })); t.realized += pnl; ch = true;
+        /* 2026-11-17 (loss guards): (1) a position nobody watched (the page was asleep and its candles could not be replayed)
+           fills AT its stop — the stop was a resting order on the exchange and was reached while the page was away; pricing it
+           at the wake-up price turned 2% stops into 5% losses (ZEC −5.2%, SHIB −5.9%). (2) no stop ever books more than the
+           position's margin: past that it is a liquidation at −margin (XMR lost $7,470 on $500 margin from a broken quote). */
+        const gapF = !!(live && feGapFill && feGapFill(pos));
+        const exit0 = gapF ? pos.sl : (L ? Math.min(pos.sl, b.o) : Math.max(pos.sl, b.o)), fee = pos.notional * TFEE(), pnl0 = (L ? exit0 - pos.entry : pos.entry - exit0) * (pos.notional / pos.entry) - fee;
+        if (pos.margin > 0 && pnl0 < -pos.margin) {
+          t.closed.unshift(Object.assign({}, pos, { exit: pos.liq || exit0, closedAt, pnl: -pos.margin, how: 'LIQUIDATED', lossCapped: true })); t.realized -= pos.margin; ch = true;
+          if (notes) notes.push('Liquidated: ' + pos.dir + ' ' + pos.sym.replace('USDT', '') + ' — the price was past the stop by more than the margin; the loss is the margin, never more');
+          return false;
+        }
+        const exit = exit0, pnl = pnl0;
+        t.closed.unshift(Object.assign({}, pos, { exit, closedAt, pnl, how: 'STOP LOSS', gapFill: gapF || undefined, stopKind: pos.sl0 && pos.sl !== pos.sl0 ? (pos.exitLog && pos.exitLog.some(e => e.kind === 'trail') ? 'trail' : 'be') : undefined })); t.realized += pnl; ch = true;
         if (notes) notes.push('Stop loss: ' + pos.dir + ' ' + pos.sym.replace('USDT', '') + ' closed, ' + (pnl >= 0 ? '+' : '−') + '$' + Math.abs(pnl).toFixed(2));
         return false;
       }
@@ -18288,7 +18303,7 @@ async function feRun(opts) {
           const r = await feJson('https://api.binance.com/api/v3/ticker/price');
           if (Array.isArray(r)) { feRun._spot = new Map(r.map(x => [x.symbol, +x.price])); feRun._spotAt = now; }
         }
-        if (feRun._spot) stale.forEach(s => { const v = feRun._spot.get(s); if (v > 0) trPx[s] = { p: v, live: false, at: Date.now() }; });
+        if (feRun._spot) stale.forEach(s => { const v = feRun._spot.get(s); if (v > 0 && !(window.__pxDead && window.__pxDead(s))) trPx[s] = { p: v, live: false, at: Date.now() }; });
       } catch (e) { console.error('[fill engine] spot prices', e); }
       /* what spot does not list: futures, one at a time, only for coins still missing
          and not already priced by the futures board in trPoll */
@@ -18312,7 +18327,9 @@ async function feRun(opts) {
        (feLastRun advanced, the account stopped closing anything). Now a bad coin is logged and the rest are checked. */
     for (const s of Object.keys(hist)) { try { changed = feApply(t, s, hist[s].bars, hist[s].span, false, notes) || changed; } catch (e) { feErr.push(s + ': ' + (e && e.message || e)); } }
     const noMark = [];
+    feGapFill = p => !!need[p.sym] && !hist[p.sym];   /* unwatched for 90 s+ and no candles to replay: a passed stop fills at the stop */
     syms.forEach(s => { const mk = trPx[s] && trPx[s].p; if (!mk) { noMark.push(s); return; } try { changed = feApply(t, s, [{ t: now, o: mk, h: mk, l: mk, c: mk }], 0, true, notes) || changed; } catch (e) { feErr.push(s + ': ' + (e && e.message || e)); } });
+    feGapFill = null;
     /* what this run did, for the monitor report (2026-10-16: stops were not firing and nothing said why) */
     window.__feState = { at: now, ms: Date.now() - now, syms: syms.length, needed: Object.keys(need).length, bars: Object.keys(hist).length, noMark, err: feErr.slice(0, 8), notes: notes.slice(0, 5), open: t.open.length, pending: t.pending.length };
     if (feErr.length) { try { occEvent('ACCOUNT', 'fill engine', null, 'warn', feErr.length + ' coin(s) threw inside the fill check and were caught so the rest still ran: ' + feErr.slice(0, 4).join(' · ')); } catch (e) {} }
@@ -18340,6 +18357,7 @@ function feStopWatch() { try {
   const stale = t.open.concat(t.pending).some(p => now - (p.chk || p.placedAt || p.openedAt || 0) > 180e3);
   if (now - feLastRun < 60e3 && !stale) return;
   const notes = []; let changed = false; W.ran = true; W.stale = stale;
+  feGapFill = p => now - (p.chk || p.openedAt || now) > 150e3;   /* not checked for 2.5 min+: a passed stop fills at the stop */
   [...new Set(t.open.concat(t.pending).map(p => p.sym))].forEach(s => {
     let mk = trPx[s] && trPx[s].p; if (!(mk > 0) && window.__markOf) { try { mk = window.__markOf(s); } catch (e) {} }
     if (!(mk > 0)) { W.noMark.push(s); return; }
@@ -18347,6 +18365,7 @@ function feStopWatch() { try {
     try { changed = feApply(t, s, [{ t: now, o: mk, h: mk, l: mk, c: mk }], 0, true, notes) || changed; } catch (e) { (W.err = W.err || []).push(s + ': ' + (e && e.message || e)); }
     try { t.open.concat(t.pending).forEach(p => { if (p.sym === s) p.chk = now; }); } catch (e) {}   /* so a skipped position is not re-flagged forever */
   });
+  feGapFill = null;
   W.changed = changed; W.notes = notes.slice(0, 5);
   /* persist even when nothing closed, so the fresh chk clears the "stale" flag and the watchdog goes quiet again */
   feInSave = true; try { trSave(t); } finally { feInSave = false; }
@@ -24024,6 +24043,79 @@ function kpiCollapse(rows,tol){
   });
   return out;
 }
+/* ===== FINAL SIGNALS (2026-11-10, "a page similar to Signal AI … so many menus and tools inside a tool … a vote and a
+   confirmation to give the final decision"). One simple page: every running bot's vote on a coin in the last 24 h is
+   counted (the same votes the webhook page uses), and a coin is shown as a CONFIRMED signal only when
+     · enough different bots voted the same way within one hour (votes needed, 3 unless changed here),
+     · more voted for that side than against it,
+     · BTC's 4h trend points the same way (the trend guard's own reading),
+     · the newest vote is fresh (6 h) and there is a live price.
+   A confirmed signal is drawn as one card: side, leverage, entry at the live price, the risk-per-trade stop and the five
+   steps of the cash-target ladder. Nothing is opened from here — the bots and engines trade as before. ===== */
+let fnPx={}, fnAt=0, fnTimer=null, fnBusy=false;
+/* Votes are counted over ONE hour, not 24 (2026-11-14, after the replay of 9 Sep - 10 Nov on 12 coins): most bots run on
+   5-minute candles and vote thousands of times, so over 24 h three votes were nearly always there on both sides and the
+   count filtered nothing (profit factor 0.93 for 2, 3 or 5 votes alike). Within one hour the count means several bots
+   agreeing at the same moment: 1.07 at 3 votes, but it lost in the first month and won in the second - not a proven edge. */
+const FN_NEED_KEY='occ_final_need', FN_WIN_H=1, FN_FRESH_H=1;
+function fnNeed(){ try{ const v=+localStorage.getItem(FN_NEED_KEY); return v>=1&&v<=10?Math.round(v):3; }catch(e){ return 3; } }
+function fnEsc(s){ return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function fnP(p){ if(!(p>0)) return '—'; const a=Math.abs(p); return p.toLocaleString('en-US',{maximumFractionDigits:a>=1000?1:a>=1?3:a>=0.01?5:8}); }
+function fnAgo(t){ const m=Math.max(0,Math.round((Date.now()-t)/60e3)); return m<60?m+' min':Math.floor(m/60)+' h '+(m%60)+' min'; }
+function fnTrendDown(){ try{ const s=JSON.parse(localStorage.getItem('occ_trend_guard_state')||'null'); return s&&typeof s.down==='boolean'?s.down:null; }catch(e){ return null; } }
+function fnPrice(sym){ let p=fnPx[sym]; if(!(p>0)){ try{ p=window.__markOf?window.__markOf(sym):null; }catch(e){ p=null; } } return p>0?p:null; }
+function fnSetup(){ let m=1000, lv=5, t=100; try{ const a=localStorage.getItem('occ_entry_margin'); if(a!=null&&+a>0) m=+a; const b=+localStorage.getItem('occ_entry_lev'); if(b>0) lv=b; const c=+localStorage.getItem('occ_cash_tp'); t=c>0?c:0; }catch(e){}
+  const n=m*lv, stopPct=(typeof window.riskStopPct==='function')?window.riskStopPct(n,lv):2, first=Math.min(8,t>0?t/n*100:stopPct), steps=[];
+  for(let i=0;i<5;i++) steps.push(first+(8-first)*i/4);
+  return {margin:m,lev:lv,notional:n,stopPct,steps}; }
+function fnRows(){
+  let G={}; try{ G=window.__voteGroups?window.__voteGroups(FN_WIN_H):{}; }catch(e){ G={}; }
+  const by={}; Object.keys(G).forEach(k=>{ const g=G[k]; (by[g.sym]=by[g.sym]||{})[g.dir]=g; });
+  const need=fnNeed(), down=fnTrendDown(), now=Date.now(); let held={}; try{ const t=(typeof botAcct==='function')?botAcct():{}; (t.open||[]).forEach(p=>{ held[p.sym+'|'+p.dir]=1; }); }catch(e){}
+  return Object.keys(by).map(sym=>{ const L=by[sym].LONG, S=by[sym].SHORT, nl=L?L.voters.length:0, ns=S?S.voters.length:0;
+    const g=nl>=ns?L:S, n=Math.max(nl,ns), against=Math.min(nl,ns), dir=g.dir, px=fnPrice(sym), miss=[];
+    if(nl===ns) miss.push('the bots are split '+nl+' : '+ns);
+    if(n<need) miss.push(n+' of '+need+' votes');
+    if(down===null) miss.push('BTC trend not read yet'); else if((dir==='SHORT')!==down) miss.push('against BTC\'s 4h trend ('+(down?'down':'up')+')');
+    if(now-g.last>FN_FRESH_H*3600e3) miss.push('newest vote is '+fnAgo(g.last)+' old');
+    if(!px) miss.push('no live price');
+    return {sym,dir,n,against,voters:g.voters,last:g.last,px,miss,ok:!miss.length,held:!!held[sym+'|'+dir]}; })
+    .sort((a,b)=>(b.ok-a.ok)||(b.n-a.n)||(b.last-a.last));
+}
+function fnCard(r,S){
+  const L=r.dir==='LONG', sg=L?1:-1, e=r.px, sl=e*(1-sg*S.stopPct/100), tps=S.steps.map(p=>e*(1+sg*p/100)), nm=r.sym.replace('USDT','');
+  const risk=S.notional*S.stopPct/100, full=S.steps.reduce((a,p)=>a+S.notional/5*p/100,0);
+  const txt='#Signal #'+nm+'/USDT '+(L?'Long':'Short')+' Lev x'+S.lev+'\nEntry: '+fnP(e)+' - Stop Loss: '+fnP(sl)+'\nTargets: '+tps.map(fnP).join(' - ')+'\nVotes: '+r.n+(r.against?' for, '+r.against+' against':'');
+  return `<div class="cmdcard" style="border-left:4px solid ${L?'var(--long)':'var(--short)'};margin:0">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><span><b style="font-size:16px">${fnEsc(nm)}/USDT</b> <b style="color:${L?'var(--long)':'var(--short)'}">${L?'Long':'Short'}</b> <span class="dim">Lev x${S.lev}</span></span><b style="color:var(--long)">✔ CONFIRMED</b></div>
+    <div style="display:flex;justify-content:space-between;gap:8px;margin-top:6px"><span>Entry <b>${fnP(e)}</b></span><span>Stop loss <b style="color:var(--short)">${fnP(sl)}</b></span></div>
+    <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin-top:8px">${tps.map((p,i)=>`<div style="font-size:11px;text-align:center;padding:4px 2px;border:1px solid var(--line);border-radius:6px"><span class="dim">T${i+1}</span><br>${fnP(p)}</div>`).join('')}</div>
+    <div class="dim" style="margin-top:8px;font-size:12px"><b>${r.n} votes</b>${r.against?' · '+r.against+' against':''} · newest ${fnAgo(r.last)} ago<br>${fnEsc(r.voters.join(' · '))}</div>
+    <div class="dim" style="margin-top:6px;font-size:12px">A stop costs about $${Math.round(risk)}; all five targets earn about $${Math.round(full)}.${r.held?' <b>Already open in Paper trade.</b>':''}</div>
+    <div style="margin-top:8px;text-align:right"><button class="mini" data-fncopy="${fnEsc(txt)}">Copy</button></div></div>`;
+}
+function fnView(){
+  const rows=fnRows(), S=fnSetup(), ok=rows.filter(r=>r.ok), wait=rows.filter(r=>!r.ok), down=fnTrendDown(), need=fnNeed();
+  return `<div class="cmdcard"><h3>🗳 Final signals <span class="dim" style="font-weight:400;font-size:12px">· one page · the bots vote, the checks confirm</span></h3>
+    <div class="cmdsub">A coin appears as a signal only when <b>${need}</b> or more different bots voted the same way within the last hour, more voted for than against, and BTC's 4h trend agrees.
+      BTC 4h trend: <b style="color:${down===null?'var(--dim)':down?'var(--short)':'var(--long)'}">${down===null?'not read yet':down?'DOWN — shorts only':'UP — longs only'}</b> · prices ${fnAt?'updated '+new Date(fnAt).toLocaleTimeString():'loading…'}
+      · Votes needed <select data-fnneed style="font:inherit">${[1,2,3,4,5,6].map(v=>`<option value="${v}"${v===need?' selected':''}>${v}</option>`).join('')}</select></div>
+    <div class="cmdsub" style="margin-top:6px">Paper research only. A confirmed signal is the bots agreeing, not a guarantee — about half of signals lose, which is why each one carries a stop. Nothing is opened from this page.</div></div>
+  <div class="cmdcard"><h3>Confirmed now <span class="dim">(${ok.length})</span></h3>
+    ${ok.length?`<div style="display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(290px,1fr))">${ok.map(r=>fnCard(r,S)).join('')}</div>`:'<div class="cmdsub">No confirmed signal right now. Votes arrive when a bot\'s candle closes; the list below shows what is still missing for each coin.</div>'}</div>
+  <div class="cmdcard"><h3>Waiting for confirmation <span class="dim">(${wait.length})</span></h3>
+    ${wait.length?`<div class="wrap"><table><thead><tr><th style="text-align:left">Coin</th><th style="text-align:left">Side</th><th>Votes</th><th style="text-align:left">Still missing</th><th style="text-align:left">Who voted</th></tr></thead><tbody>${wait.slice(0,60).map(r=>`<tr><td><b>${fnEsc(r.sym.replace('USDT',''))}</b></td><td style="color:${r.dir==='LONG'?'var(--long)':'var(--short)'}">${r.dir==='LONG'?'Long':'Short'}</td><td style="text-align:center">${r.n}${r.against?' / '+r.against+' against':''}</td><td>${fnEsc(r.miss.join(' · '))}</td><td class="dim">${fnEsc(r.voters.join(' · '))}</td></tr>`).join('')}</tbody></table></div>`:'<div class="cmdsub">No votes in the last hour. Votes come from the bots that are switched on (Library → Bots).</div>'}</div>`;
+}
+async function fnLoad(){
+  if(fnBusy) return; fnBusy=true;
+  try{ const r=await fetch('https://data-api.binance.vision/api/v3/ticker/price'); if(r.ok){ const j=await r.json(), m={}; (j||[]).forEach(x=>{ if(/USDT$/.test(x.symbol)) m[x.symbol]=+x.price; }); if(Object.keys(m).length){ fnPx=m; fnAt=Date.now(); } } }catch(e){}
+  fnBusy=false;
+  if(mode==='final'){ const a=document.activeElement; if(!(a&&a.matches&&a.matches('[data-fnneed]'))) $('view').innerHTML=fnView(); }
+}
+function fnStart(){ fnLoad(); if(!fnTimer) fnTimer=setInterval(()=>{ if(mode==='final'&&!document.hidden) fnLoad(); },30000); }
+document.addEventListener('change',e=>{ const t=e.target; if(t&&t.matches&&t.matches('[data-fnneed]')){ try{ localStorage.setItem(FN_NEED_KEY,String(+t.value||3)); }catch(x){} if(mode==='final') $('view').innerHTML=fnView(); } });
+document.addEventListener('click',e=>{ const t=e.target; if(t&&t.dataset&&t.dataset.fncopy){ try{ navigator.clipboard.writeText(t.dataset.fncopy); t.textContent='Copied'; setTimeout(()=>{ t.textContent='Copy'; },1200); }catch(x){} } });
+/* ===== FINAL SIGNALS END ===== */
 function kpiView(){
   const all=kpiLoad();
   let filtered=kpiFilter==='all'?all:all.filter(x=>(x.source||'VIP')===kpiFilter);
@@ -27475,13 +27567,18 @@ function chView(){
     const base=CMSYMS.length?CMSYMS.map(x=>x.symbol):[chSym];
     const seen=new Set(),out=[];
     mine.concat(base).forEach(sy=>{if(!seen.has(sy)){seen.add(sy);out.push(sy)}});
+    if(!seen.has(chSym)) out.unshift(chSym);   /* a pair opened from the Pairs tab (e.g. ZECBTC) must show its own name, not the first coin */
     return out;
   })();
+  /* a market not priced in USDT is a pair: ZECBTC = the price of ZEC counted in BTC, not the BTC price */
+  const chPair=sy=>{if(/USDT$/.test(sy))return null;const m=sy.match(/^(.+?)(BTC|ETH|BNB|USDC|FDUSD|TRY|EUR)$/);return m?[m[1],m[2]]:null};
+  const chName=sy=>{const q=chPair(sy);return q?q[0]+'/'+q[1]+' pair':sy.replace('USDT','')};
+  const cp=chPair(chSym);
   const px=(trPx[chSym]&&trPx[chSym].p)||(R?R.last.c:null);
   return `<div class="controls" style="margin-bottom:8px">
     <div><label>Coin</label><select id="cm_chsym" style="font-family:var(--mono);min-width:130px">
       ${opts.map(sy=>`<option value="${sy}"${sy===chSym?' selected':''}>${
-        sy.replace('USDT','')}${mine.includes(sy)?' ★':''}</option>`).join('')}
+        chName(sy)}${mine.includes(sy)?' ★':''}</option>`).join('')}
     </select></div>
     ${mine.length?`<div style="align-self:end"><button id="cm_chmine"
       title="step through the coins on your saved list">★ My list (${mine.length})</button></div>`:''}
@@ -27508,9 +27605,10 @@ function chView(){
     <div style="align-self:end"><button class="primary" id="cm_chreload"
       ${chBusy?'disabled':''}>${chBusy?'loading…':'⟳ Reload'}</button></div>
     ${px?`<div style="align-self:center;font:12px var(--mono);color:var(--fg)">
-      ${chSym.replace('USDT','')} <b>${price(px)}</b>${
+      ${chName(chSym)} <b>${price(px)}</b>${cp?' '+cp[1]:''}${
       chAt?' <span style="color:var(--dim2)">· candles '+new Date(chAt).toLocaleTimeString()+'</span>':''}</div>`:''}
   </div>
+  ${cp?`<div class="banner" style="border-color:#e0b040"><b>This is not the ${cp[1]} price.</b> You opened the ${cp[0]}/${cp[1]} pair from the Pairs tab: every price on this chart is how much ${cp[1]} one ${cp[0]} costs (${px?price(px):'—'} ${cp[1]}). For normal dollar prices pick a coin in the Coin box, or: <button data-dchart="${cp[1]}USDT" style="font-size:11px;padding:3px 9px">${cp[1]} in USDT</button> <button data-dchart="${cp[0]}USDT" style="font-size:11px;padding:3px 9px">${cp[0]} in USDT</button></div>`:''}
   ${chErr?`<div class="banner" style="border-color:var(--short)">${chErr}</div>`:''}
   <div class="cmdcard" style="padding:6px">
     <canvas id="cm_canvas" style="width:100%;height:470px;display:block;cursor:crosshair"></canvas>
@@ -29915,7 +30013,7 @@ function dashData(){
   const longN=open.filter(p=>p.dir==='LONG').reduce((a,p)=>a+(p.notional||0),0);
   const shortN=open.filter(p=>p.dir==='SHORT').reduce((a,p)=>a+(p.notional||0),0);
   const marginUsed=open.reduce((a,p)=>a+(p.margin||0),0)+pend.reduce((a,p)=>a+(p.margin||0),0);
-  /* Today = equity now − equity at local midnight (occ_day_equity): today's closes, fees and funding plus how much the open
+  /* Today = dayEquityChange(): today's closes, fees and funding (by their own time in the journal) plus how much the open
      positions moved TODAY. It used to add the whole open P&L, so a trade opened last week counted as today's (2026-10-23 audit). */
   const deq=(typeof dayEquityChange==='function')?dayEquityChange(start+realized):null;
   const todayPnl=deq!=null?deq:closedStats(closed,{from:occDayStart(),costs:t.costs}).net+upnl;
@@ -35159,7 +35257,84 @@ document.addEventListener('change', e => {
   if (d.lrauto != null) { try { localStorage.setItem(LR_AUTO_KEY, e.target.checked ? '1' : '0'); } catch (err) {} toast(e.target.checked ? 'Proven fixes will be applied automatically after every review.' : 'Automatic enhancing switched off — use ✨ Enhance now.'); render(); }
 });
 /* ===== LOSS REVIEW END ===== */
-function render(){const m={dash,signals,positions,trace,logs:logView,health:healthView,live:liveView,whale:whaleView,chain:chainView,alerts:alertsView,trade:tradeView,big:bigView,fg:fgView,wild:wildView,liqmap:lmView,delta:dfView,manage:mgView,grid:grView,status:stView,struct:saView,emerg:emView,kpi:kpiView,range:rgView,movers:mvView,game:gmView,guess:gsView,crash:crView,placed:plView,hilo:hlView,chart:chView,mycoins:myView,gaps:gpView,backtest:btView,swing:swView,best6:b6View,lossrev:lrView,pairs:pxView};$('view').innerHTML=(m[mode]||dash)()}
+/* 🧭 Summary (2026-11-21, "i need any tool which give the summary and filter of all indicators and strategy inside
+   summary to follow, am very confused"). One line per ★ My list coin, nothing new invented: it reads the same VIP
+   indicator stack the confirmation gate uses (confluenceOf) on 1h and on 4h, counts the bot strategies that voted for
+   the coin in the last 24 h, and puts it into one word — LONG, SHORT or WAIT — with the reason in plain words.
+   LONG / SHORT needs 6+ readings on 1h, 65%+ of them on one side, and 4h not pointing the other way. STRONG needs
+   75%+ on 1h and 65%+ the same way on 4h, and no bot voting against. It is a reading of what the tools say now, not a
+   back-tested strategy and not an order. Re-read every 15 minutes while the page is open. */
+const sumS={res:{},busy:false,at:0,done:0,total:0,f:'all',open:{}};
+const sumCoins=()=>[...new Set((myCoinList()||[]).map(x=>String(x).toUpperCase()).map(x=>/USDT$/.test(x)?x:x+'USDT'))];
+async function sumRun(){
+  if(sumS.busy)return; sumS.busy=true;
+  const coins=sumCoins(), next={}; sumS.total=coins.length; sumS.done=0; if(mode==='summary')render();
+  const read=async(sym,tf,dC)=>{ const raw=await klinesAny(sym,tf,300); if(!Array.isArray(raw)||raw.length<210)return null;
+    const k=raw.slice(0,-1).map(r=>({t:r[0],o:+r[1],h:+r[2],l:+r[3],c:+r[4],v:+r[5]}));
+    return {votes:confluenceOf(k,dC,null,null,null,null).votes||[],px:+raw[raw.length-1][4]}; };
+  for(const sym of coins){
+    try{ let dC=null; try{ const d=await klinesAny(sym,'1d',120); if(Array.isArray(d))dC=d.slice(0,-1).map(r=>+r[4]); }catch(e){}
+      const h1=await read(sym,'1h',dC), h4=await read(sym,'4h',dC);
+      next[sym]=h1||h4?{h1,h4}:{err:'not enough price history'}; }
+    catch(e){ next[sym]={err:(e&&e.message)||'no data'}; }
+    sumS.done++; sumS.res=Object.assign({},sumS.res,next); if(mode==='summary'&&!typing())render();
+  }
+  sumS.res=next; sumS.at=Date.now(); sumS.busy=false; if(mode==='summary')render();
+}
+function sumStart(){ stopLive(); if(!sumS.busy&&Date.now()-sumS.at>10*60e3)sumRun();
+  pollers.push(setInterval(()=>{ if(mode==='summary'&&!sumS.busy&&Date.now()-sumS.at>15*60e3)sumRun(); },60e3)); }
+function sumRead(sym,r,G){
+  const cnt=x=>{ if(!x)return null; const up=x.votes.filter(v=>v.dir>0).length, dn=x.votes.filter(v=>v.dir<0).length;
+    return {up,dn,n:up+dn,share:up+dn?Math.max(up,dn)/(up+dn):0,dir:up>dn?1:dn>up?-1:0}; };
+  const a=cnt(r.h1), b=cnt(r.h4), W=d=>d>0?'LONG':'SHORT';
+  const bl=((G[sym+'|LONG']||{}).voters||[]), bs=((G[sym+'|SHORT']||{}).voters||[]);
+  let verdict='WAIT', strong=false, why;
+  if(!a||a.n<6) why='Not enough indicator readings yet.';
+  else if(a.share>=0.65&&b&&b.dir===-a.dir) why='1h points '+W(a.dir)+' ('+Math.max(a.up,a.dn)+' of '+a.n+') but 4h points '+W(b.dir)+'. The two disagree, so wait.';
+  else if(a.share>=0.65){ verdict=W(a.dir); const against=a.dir>0?bs:bl, forIt=a.dir>0?bl:bs;
+    strong=a.share>=0.75&&!!b&&b.dir===a.dir&&b.share>=0.65&&!against.length;
+    why=Math.max(a.up,a.dn)+' of '+a.n+' indicators on 1h point '+verdict+(b?(b.dir===a.dir?', and 4h agrees ('+Math.max(b.up,b.dn)+' of '+b.n+')':', 4h is split'):'')+'.'+
+      (forIt.length?' '+forIt.length+' bot'+(forIt.length>1?'s':'')+' voted the same way.':'')+(against.length?' Careful: '+against.length+' bot'+(against.length>1?'s':'')+' voted the other way.':''); }
+  else why='Indicators are mixed on 1h ('+a.up+' up, '+a.dn+' down). No clear side.';
+  return {sym,r,a,b,bl,bs,verdict,strong,why,px:(r.h1||r.h4||{}).px};
+}
+function sumView(){
+  const coins=sumCoins();
+  if(!coins.length)return `<div class="dcard"><div class="dempty">Your ★ coin list is empty, so there is nothing to summarise.<br><button class="primary" data-go="mylist" style="margin-top:8px">★ Edit my list</button></div></div>`;
+  let G={}; try{ G=(window.__voteGroups?window.__voteGroups(24):{})||{}; }catch(e){}
+  const all=coins.map(sym=>{ const r=sumS.res[sym]; return !r?{sym,wait:true}:r.err?{sym,err:r.err}:sumRead(sym,r,G); });
+  const n={LONG:0,SHORT:0,WAIT:0,strong:0}; all.forEach(x=>{ if(x.verdict){ n[x.verdict]++; if(x.strong)n.strong++; } });
+  const F=sumS.f, show=all.filter(x=>F==='all'||(F==='strong'?x.strong:x.verdict===F));
+  const rank=x=>x.strong?0:x.verdict==='LONG'||x.verdict==='SHORT'?1:x.verdict==='WAIT'?2:3;
+  show.sort((x,y)=>rank(x)-rank(y)||((y.a&&y.a.share)||0)-((x.a&&x.a.share)||0));
+  const fb=(k,l,c)=>`<button data-sum="f:${k}" style="padding:5px 12px;font-weight:700;${F===k?'border-color:var(--accent);color:var(--accent)':''}">${l} · ${c}</button>`;
+  const bar=c=>!c?'<span class="dim">–</span>':`<span class="pos">▲ ${c.up}</span> <span class="neg">▼ ${c.dn}</span>`;
+  const col=x=>x.verdict==='LONG'?'var(--long)':x.verdict==='SHORT'?'var(--short)':'var(--dim)';
+  const list=(t,x)=>!x?'':`<div style="min-width:230px"><b>${t}</b>${x.votes.map(v=>`<div style="display:flex;gap:8px;justify-content:space-between;border-bottom:1px solid var(--line);padding:2px 0"><span>${v.name}</span><span class="${v.dir>0?'pos':v.dir<0?'neg':'dim'}">${v.dir>0?'▲ long':v.dir<0?'▼ short':'– neutral'}${v.note?' <span class="dim">('+v.note+')</span>':''}</span></div>`).join('')}</div>`;
+  const td='padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top';
+  const rows=show.map(x=>{
+    if(x.wait)return `<tr><td style="${td}"><b>${dSym(x.sym)}</b></td><td colspan="6" class="dim" style="${td}">reading…</td></tr>`;
+    if(x.err)return `<tr><td style="${td}"><b>${dSym(x.sym)}</b></td><td colspan="6" class="dim" style="${td}">no reading — ${x.err}</td></tr>`;
+    const bots=x.bl.length||x.bs.length?`<span class="pos" title="${x.bl.join(', ')}">▲ ${x.bl.length}</span> <span class="neg" title="${x.bs.join(', ')}">▼ ${x.bs.length}</span>`:'<span class="dim">none</span>';
+    return `<tr><td style="${td}"><b>${dSym(x.sym)}</b><div class="dim" style="font:11px var(--mono)">${price(x.px)}</div></td>
+      <td style="${td}"><span style="display:inline-block;min-width:74px;text-align:center;padding:4px 10px;border-radius:6px;font-weight:800;border:1px solid ${col(x)};color:${col(x)}">${x.verdict}</span>${x.strong?'<div style="font:700 10px var(--mono);color:var(--accent);margin-top:3px">★ STRONG</div>':''}</td>
+      <td style="${td};white-space:nowrap">${bar(x.a)}</td><td style="${td};white-space:nowrap">${bar(x.b)}</td><td style="${td};white-space:nowrap">${bots}</td>
+      <td style="${td};min-width:240px">${x.why}</td>
+      <td style="${td}"><button data-sum="open:${x.sym}" style="font-size:11px;padding:3px 9px">${sumS.open[x.sym]?'hide':'details'}</button></td></tr>`+
+      (sumS.open[x.sym]?`<tr><td></td><td colspan="6" style="${td};font-size:12px"><div style="display:flex;gap:24px;flex-wrap:wrap">${list('1h indicators',x.r.h1)}${list('4h indicators',x.r.h4)}<div style="min-width:200px"><b>Bots that voted in 24 h</b><div class="pos">${x.bl.length?'LONG: '+x.bl.join(', '):''}</div><div class="neg">${x.bs.length?'SHORT: '+x.bs.join(', '):''}</div>${x.bl.length||x.bs.length?'':'<div class="dim">none</div>'}</div></div></td></tr>`:'');
+  }).join('');
+  const st=sumS.busy?`reading ${sumS.done} / ${sumS.total} coins…`:sumS.at?'updated '+new Date(sumS.at).toLocaleTimeString()+' · re-read every 15 min':'not read yet';
+  return `<div class="dcard"><h3><span>🧭 Summary — one line per coin</span><span class="dim" style="font:11px var(--mono)">${st}</span></h3>
+    <div class="cmdsub" style="margin-bottom:10px">Read the <b>Verdict</b> first. <b style="color:var(--long)">LONG</b> or <b style="color:var(--short)">SHORT</b>: most indicators on 1h agree and 4h does not disagree. <b>WAIT</b>: they are mixed or the two timeframes disagree. <b style="color:var(--accent)">★ STRONG</b>: 1h and 4h both clearly agree and no bot voted against. This sums up what the tools say right now. It is not a back-tested strategy and it places no order.</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">${fb('all','All',all.length)}${fb('strong','★ Strong only',n.strong)}${fb('LONG','Long',n.LONG)}${fb('SHORT','Short',n.SHORT)}${fb('WAIT','Wait',n.WAIT)}<button data-sum="run" ${sumS.busy?'disabled':''} style="margin-left:auto">Refresh now</button></div>
+    <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="text-align:left" class="dim"><th style="${td}">Coin</th><th style="${td}">Verdict</th><th style="${td}">Indicators 1h</th><th style="${td}">Indicators 4h</th><th style="${td}">Bots 24 h</th><th style="${td}">In plain words</th><th style="${td}"></th></tr></thead>
+    <tbody>${rows||'<tr><td colspan="7" class="dim" style="'+td+'">No coin matches this filter right now.</td></tr>'}</tbody></table></div></div>`;
+}
+ROOT.addEventListener('click',e=>{ const el=e.target.closest&&e.target.closest('[data-sum]'); if(!el||mode!=='summary')return;
+  const i=el.dataset.sum.indexOf(':'), k=i<0?el.dataset.sum:el.dataset.sum.slice(0,i), v=i<0?'':el.dataset.sum.slice(i+1);
+  if(k==='f')sumS.f=v; else if(k==='open')sumS.open[v]=!sumS.open[v]; else if(k==='run'){ sumS.at=0; sumRun(); return; }
+  render(); });
+function render(){const m={dash,signals,positions,trace,logs:logView,health:healthView,live:liveView,whale:whaleView,chain:chainView,alerts:alertsView,trade:tradeView,big:bigView,fg:fgView,wild:wildView,liqmap:lmView,delta:dfView,manage:mgView,grid:grView,status:stView,struct:saView,emerg:emView,kpi:kpiView,range:rgView,movers:mvView,game:gmView,guess:gsView,crash:crView,placed:plView,hilo:hlView,chart:chView,mycoins:myView,gaps:gpView,backtest:btView,swing:swView,best6:b6View,lossrev:lrView,pairs:pxView,final:fnView,summary:sumView};$('view').innerHTML=(m[mode]||dash)()}
 /* ---- Page lock (2026-09-25 21:12, "do not swap from page to page — if I am in Paper trade I
    shall stay there"). The Command Center page changes ONLY within 1.5 s of a real click or
    key press. Scripts that re-press buttons (Everything on, timers, notices) were moving the
@@ -35176,10 +35351,12 @@ function setMode(x){
   const was=mode;mode=x;
   if(typeof sweepBadge==='function'&&x==='placed'){sweepDone=0;sweepBadge()}
   ROOT.querySelectorAll('.cmdtab').forEach(t=>t.classList.toggle('on',t.dataset.cm===mode));
-  if(was!==x&&['live','whale','chain','alerts','trade','big','fg','wild','liqmap','delta','manage','grid','status','struct','emerg','kpi','range','movers','game','guess','crash','placed','hilo','chart','mycoins','gaps','dash','swing','best6'].includes(was))stopLive();
-  if(x==='swing')swStart();
+  if(was!==x&&['live','whale','chain','alerts','trade','big','fg','wild','liqmap','delta','manage','grid','status','struct','emerg','kpi','range','movers','game','guess','crash','placed','hilo','chart','mycoins','gaps','dash','swing','best6','summary'].includes(was))stopLive();
+  if(x==='final')fnStart();
+  else if(x==='swing')swStart();
   else if(x==='best6')b6Start();
   else if(x==='lossrev')lrStart();
+  else if(x==='summary')sumStart();
   else if(x==='dash')dashStart();
   else if(x==='live')tapeStart();else if(x==='whale')whaleStart();
   else if(x==='chain')chainStart();else if(x==='alerts')alertsStart();
@@ -36759,26 +36936,26 @@ function paperBalOf(t){
     return (t&&isFinite(+t.realized))?st+(+t.realized):null; }catch(e){ return null; }
 }
 /* Equity, not just closed P&L: a day can lose 3% in positions that are still open.
-   The day's starting equity is saved at the first check after local midnight; the
-   loss counted is the worse of (closed P&L today) and (equity now − equity at start). */
+   Today = what was booked today (closes, fees, funding — by their own time) + how far the open positions moved today.
+   It used to be "equity now − equity saved at the first check of the day". After the page had been closed for 46 h
+   (2026-11-23) that base was saved BEFORE the catch-up booked the gap's closes, so yesterday's +$54 of wins were netted
+   into today's −$101 and the tile read −$50. Booked amounts are now read from the journal by date; only the open
+   positions carried over midnight need a saved reference price (the first live mark seen today, kept per position). */
 function dayEquityChange(bal){
   if(window.__skipEqLock) return null;
   try{
-    var K=(typeof nsKey==='function')?nsKey('occ_v4_manual'):'occ_v4_manual', t=JSON.parse(localStorage.getItem(K)||'{}'), un=0;
-    (t.open||[]).forEach(function(p){ var m=window.__markOf?window.__markOf(p.sym):null; if(!(m>0)||!(p.entry>0)) return;
-      un+=(p.dir==='LONG'?m-p.entry:p.entry-m)*(posNotional(p)/p.entry); });
-    var eq=bal+un, day=occDayKey(), DK=(typeof nsKey==='function')?nsKey('occ_day_equity'):'occ_day_equity', b=null;
+    var K=(typeof nsKey==='function')?nsKey('occ_v4_manual'):'occ_v4_manual', t=JSON.parse(localStorage.getItem(K)||'{}');
+    var day=occDayKey(), from=occDayStart(), DK=(typeof nsKey==='function')?nsKey('occ_day_equity'):'occ_day_equity', b=null, dirty=false;
     try{ b=JSON.parse(localStorage.getItem(DK)||'null'); }catch(e){}
-    /* the starting balance is not profit: when it changes during the day ($1M → $10M on 2026-09-27 read as
-       "TODAY +$9,000,710" and put the daily loss lockout $9M out of reach) the day's base moves with it */
-    var st=+localStorage.getItem((typeof nsKey==='function')?nsKey('occ_v4_start'):'occ_v4_start')||10000000;
-    if(!b||b.day!==day){ b={day:day,eq:eq,start:st}; localStorage.setItem(DK,JSON.stringify(b)); }
-    else if(b.start==null||b.start!==st){ var real=(t&&isFinite(+t.realized))?+t.realized:0;
-      /* no start recorded (saved before this fix): take the base as it was, shifted by the gap between the old start the base must have used and now */
-      if(b.start==null){ var shift=Math.round((eq-b.eq)/1e6)*1e6; if(Math.abs(shift)>=5e5&&Math.abs(eq-b.eq-shift)<Math.max(5e4,Math.abs(real))) b.eq+=shift; }
-      else b.eq+=st-b.start;
-      b.start=st; localStorage.setItem(DK,JSON.stringify(b)); }
-    return eq-b.eq;
+    if(!b||b.day!==day){ b={day:day,px:{}}; dirty=true; }
+    if(!b.px){ b.px={}; dirty=true; }
+    var booked=closedStats(t.closed||[],{from:from,costs:t.costs||[]}).net, moved=0;
+    (t.open||[]).forEach(function(p){ var m=window.__markOf?window.__markOf(p.sym):null; if(!(m>0)||!(p.entry>0)) return;
+      var ref=p.entry;
+      if(!((+p.openedAt||0)>=from)){ var id=String(p.id); if(!(b.px[id]>0)){ b.px[id]=m; dirty=true; } ref=b.px[id]; }
+      moved+=(p.dir==='LONG'?m-ref:ref-m)*(posNotional(p)/p.entry); });
+    if(dirty) localStorage.setItem(DK,JSON.stringify(b));
+    return booked+moved;
   }catch(e){ return null; }
 }
 const PAUSE_KEY='occ_pause_entries';
@@ -36861,6 +37038,9 @@ function riskRefuse(t, bal, dir, notional, sym, skipId, tag){
   /* ⏸ Pause new entries — everything new is refused; stops, targets and closes carry on */
   if (entriesPaused()) return 'new entries paused by you (⏸ in the header) — exits keep working';
   if (sym && neverTrade().includes(String(sym).replace(/USDT$/,''))) return 'on your never-trade list';
+  /* 2026-11-17 loss guards: no entry on a coin whose price cannot be trusted, and no burst of same-side automated entries */
+  if (sym && !window.__skipEqLock && typeof window.__pxBad === 'function'){ const pb = window.__pxBad(sym); if (pb) return pb; }
+  if (dir && !window.__skipEqLock && typeof window.__burstRefuse === 'function'){ const bw = window.__burstRefuse(t, dir, tag); if (bw) return bw; }
   { const cw = coinScopeRefuse(sym, tag); if (cw) return cw; }
   /* ✅ the indicator stack must not clearly oppose an automated entry (see confRefuse) */
   if (!window.__skipEqLock && typeof window.__confRefuse === 'function'){ const cf = window.__confRefuse(sym, dir, tag); if (cf) return cf; }
@@ -41049,9 +41229,21 @@ setTimeout(phantomHedgeFixOnce, 10000);
   /* Safari (2026-10-30, "screen fit not good, I cannot see everything"): Safari scales a zoomed page but not the fixed side
      menu, so the page slid under the menu and both edges were cut. There the page stays at 100% and every wide table
      scrolls sideways inside its own box instead; the 🔍 button still sets a size by hand. */
-  var isSafari=/^((?!chrome|chromium|crios|android|edg).)*safari/i.test(navigator.userAgent);
+  var isSafari=/^((?!chrome|chromium|crios|android|edg).)*safari/i.test(navigator.userAgent)||(function(){ try{ return localStorage.getItem('occ_force_safari')==='1'; }catch(e){ return false; } })();
+  /* Safari (2026-11-10, "fix the scale of the page": the open-positions table was cut at the Close button). The page
+     itself still cannot be zoomed there, so each table that is wider than its box is scaled down by itself until it fits
+     (never under 60%). One size for every table on the page, measured at load, on a resize and after a click. */
+  var safFit=function(){ try{ var st=document.getElementById('occ_safari_fit'); if(!st){ st=document.createElement('style'); st.id='occ_safari_fit'; document.head.appendChild(st); }
+      st.textContent=''; var z=1;
+      document.querySelectorAll('#view table, #cm_view table, .cmdcard table').forEach(function(tb){ if(!tb.offsetParent) return; var box=tb.closest('.wrap')||tb.closest('.cmdcard')||tb.parentElement; if(!box||!(box.clientWidth>0)) return;
+        var w=Math.max(tb.scrollWidth,tb.offsetWidth); if(w>box.clientWidth+2) z=Math.min(z,(box.clientWidth-2)/w); });
+      z=Math.max(0.6,Math.floor(z*100)/100);
+      if(z<1) st.textContent='html.occ-safari #view table,html.occ-safari #cm_view table,html.occ-safari .cmdcard table{zoom:'+z+'}';
+      return Math.round(z*100); }catch(e){ return 100; } };
+  window.__safFit=safFit;
   if(isSafari){ try{ var st=document.createElement('style'); st.textContent='html.occ-safari .wrap,html.occ-safari .cmdcard .wrap{overflow-x:auto;max-width:100%}html.occ-safari .cmdcard{max-width:100%;overflow-x:auto}'; document.head.appendChild(st); document.documentElement.classList.add('occ-safari'); }catch(e){} }
   var zoomApply=function(){ var m=zoomGet(), z=m==='auto'?(isSafari?100:fitZoom()):m; try{ document.documentElement.style.zoom=(isSafari&&z===100)?'':z+'%'; }catch(e){}
+    if(isSafari){ if(m==='auto'){ var sz=safFit(); if(sz<100) z=sz; } else { var s0=document.getElementById('occ_safari_fit'); if(s0) s0.textContent=''; } }
     var b=document.getElementById('occ_zoombtn'); if(b){ b.textContent='🔍 '+(m==='auto'?'auto '+z+'%':z+'%'); b.title='Page size: '+(m==='auto'?'automatic fit, now '+z+'%':z+'%')+'. Click to cycle Auto → 100 → 90 → 80 → 75 → Auto.'; } };
   var zoomMount=function(){ try{ if(document.getElementById('occ_zoombtn')) return zoomApply(); var sm=document.getElementById('simplemode'); if(!sm||!sm.parentNode) return zoomApply(); var b=document.createElement('button'); b.id='occ_zoombtn'; sm.parentNode.insertBefore(b,sm); zoomApply(); }catch(e){} };
   document.addEventListener('click',function(e){ if(e.target&&e.target.id==='occ_zoombtn'){ var m=zoomGet(), nx=m==='auto'?'100':m>=100?'90':m>=90?'80':m>=80?'75':'auto'; try{ localStorage.setItem('occ_zoom',nx); }catch(x){} zoomApply(); } });
@@ -41154,7 +41346,12 @@ function trialLine(){ var T=trialLoad(); if(!T) return ''; var day=Math.min(30,M
   return '<div style="margin:0 0 8px;padding:6px 10px;border:1px solid var(--accent);border-radius:6px;font-size:12px" title="Started '+new Date(T.start).toLocaleString()+'. Counts every automated trade closed since then (slices of one position are one trade; fees and funding included). A Reset does not erase it. Judge it by profit per trade after 100+ trades, not by one day or the win rate.">'
     +'<b style="color:var(--accent)">🧪 30-day test · day '+day+' of 30</b> · '+S.n+' closed'+(S.removed?' <span class="dim">(incl. '+S.removed+' removed by reset)</span>':'')+' · net <b style="color:'+(S.net>=0?'var(--long)':'var(--short)')+'">'+M(S.net)+'</b>'
     +(few?' <span style="opacity:.7">· win rate and averages show from 20 trades</span>':' · '+((S.w+S.l)?Math.round(S.w/(S.w+S.l)*100):0)+'% won · <b>per trade '+(per<0?'−$':'+$')+Math.abs(per).toFixed(2)+'</b> · avg win '+M(S.w?S.sumW/S.w:0)+' / avg loss '+M(S.l?S.sumL/S.l:0))
-    +(T.changes?' · <span style="color:var(--warn)">settings changed '+T.changes+'×</span>':' · settings unchanged')+(!few&&S.n<100?' <span style="opacity:.7">· too few trades to judge yet</span>':'')+'</div>'; }
+    +(T.changes?' · <span style="color:var(--warn)">settings changed '+T.changes+'×</span>':' · settings unchanged')+(!few&&S.n<100?' <span style="opacity:.7">· too few trades to judge yet</span>':'')+trialOpenPart(S.net,M)+'</div>'; }
+/* the open positions belong in the score (2026-11-10): 102 wins were on show while the losers sat open and uncounted */
+function trialOpenPart(net,M){ try{ var t=botAcct(), u=0, n=0, miss=0; (t.open||[]).forEach(function(p){ var mk=window.__markOf?window.__markOf(p.sym):null, nn=+p.notional||0;
+    if(!(mk>0)||!(p.entry>0)||!(nn>0)){ miss++; return; } u+=(p.dir==='LONG'?mk-p.entry:p.entry-mk)*nn/p.entry; n++; });
+  if(!n&&!miss) return '';
+  return '<br><span title="What the open positions would add if they were all closed at the live price, and the test\'s net with that included.">open positions now <b style="color:'+(u>=0?'var(--long)':'var(--short)')+'">'+M(u)+'</b> ('+n+(miss?', '+miss+' unpriced':'')+') · <b>net incl. open <span style="color:'+(net+u>=0?'var(--long)':'var(--short)')+'">'+M(net+u)+'</span></b></span>'; }catch(e){ return ''; } }
 window.__trialLine=trialLine; window.__trialSync=trialSync;
 function config1to4Once(){ try{
   if(localStorage.getItem('occ_config_1to4_v1')) return; localStorage.setItem('occ_config_1to4_v1','1');
@@ -41188,6 +41385,175 @@ function config1to4Once(){ try{
   try{ toast('⚙ Configuration applied: stop-loss ON · +$50 profit on everything · Measured only · 30-day test started (Event log has every step)'); }catch(e){}
   try{ if(typeof trRedraw==='function') trRedraw(); }catch(e){}
 }catch(e){ try{ occEvent('ERROR','configuration 1-4',null,'loss',String(e&&e.message||e)); }catch(x){} } }
+/* Once (2026-11-10, the user: "Fix losing exits"). The account's record on that day: 102 wins of about $37 against losers
+   that were never closed — the stop-loss switch was OFF and 14 of 14 open positions had no stop (UNI long -10%, QNT -8%,
+   ZEC -7%, PEPE -7%). The targets were not the problem: the $100 ladder banks a fifth at +2% and the last at +8%, and a
+   $100 risk-per-trade stop sits 2% away, so a stopped trade costs about what the first rungs earn.
+     · stop-loss ON (the switch on Paper trade is still the person's to turn off);
+     · every automated open position gets its risk-per-trade stop from entry (a tighter stop it already had is kept);
+     · a position ALREADY past that stop is not closed here: its stop goes the same distance beyond the live price, so it
+       can lose about one more risk-per-trade and no more. That stop is kept (slKeep) so the sweep does not pull it in.
+   Hedges, TradingView mirror trades and the person's own orders are not touched. */
+function exitFixOnce(){ try{
+  if(localStorage.getItem('occ_exitfix_v1')) return;
+  var mkOf=function(s){ try{ return window.__markOf?window.__markOf(s):null; }catch(e){ return null; } };
+  var auto=function(p){ var s=String(p.src||''); return !!s&&s!=='manual'&&s!=='tv-mirror'&&!/^manual/i.test(s)&&!/^occ-hedge\|/.test(s)&&p.entry>0&&!!p.dir; };
+  var K=(typeof nsKey==='function')?nsKey('occ_v4_manual'):'occ_v4_manual', t=botAcct(); t.open=t.open||[]; t.pending=t.pending||[];
+  /* live prices first: a stop set without one could sit on the wrong side of the market */
+  if(t.open.some(function(p){ return auto(p)&&!(mkOf(p.sym)>0); })&&(exitFixOnce.tries=(exitFixOnce.tries||0)+1)<12){ setTimeout(exitFixOnce,15000); return; }
+  localStorage.setItem('occ_exitfix_v1','1');
+  var did=[], was=!!(window.__noStop&&window.__noStop());
+  localStorage.setItem('occ_no_sl','0'); localStorage.setItem('occ_no_sl_by','human');
+  did.push(was?'stop-loss ON (it was OFF)':'stop-loss was already ON');
+  var given=[], capped=[], skipped=[];
+  t.open.forEach(function(p){ if(!auto(p)) return;
+    var L=p.dir==='LONG', lv=+p.lev||5, n=+p.notional||(+p.margin||0)*lv, pc=riskStopPct(n,lv), mk=mkOf(p.sym), nm=String(p.sym).replace('USDT','')+' '+p.dir;
+    var old=+p.sl>0?+p.sl:(p.slOff!=null&&+p.slOff>0?+p.slOff:0), ns=L?p.entry*(1-pc/100):p.entry*(1+pc/100);
+    if(old>0&&(L?old>ns:old<ns)) ns=old;                                  /* a tighter stop it already had stays */
+    if(!(mk>0)){ skipped.push(nm+' (no live price)'); return; }
+    if(L?mk<=ns:mk>=ns){                                                  /* already past it: cap what is left to lose */
+      var cs=L?mk*(1-pc/100):mk*(1+pc/100);
+      if(p.liq>0&&!slInsideLiq(p.dir,cs,+p.liq)){ skipped.push(nm+' (too close to liquidation for a stop)'); return; }
+      if(p.sl0==null&&old>0) p.sl0=old; p.sl=cs; p.slKeep=true; delete p.slOff;
+      capped.push(nm+' '+(((L?mk/p.entry-1:1-mk/p.entry))*100).toFixed(1)+'%'); return; }
+    if(p.sl0==null&&old>0) p.sl0=old; p.sl=ns; delete p.slOff; given.push(nm); });
+  localStorage.setItem(K,JSON.stringify(t));
+  if(given.length) did.push('a $'+riskPerTrade()+' risk stop on '+given.length+' open position(s): '+given.join(', '));
+  if(capped.length) did.push(capped.length+' position(s) already past that stop were NOT closed — each got a stop one more risk-per-trade beyond the live price: '+capped.join(', '));
+  if(skipped.length) did.push('left as they were: '+skipped.join(', '));
+  did.push('waiting orders get their stop at the next price tick; targets unchanged ($'+(localStorage.getItem('occ_cash_tp')||'0')+' ladder)');
+  occEvent('PLAN','fix losing exits',null,'info',did.join('; ')+'.');
+  try{ toast('🛡 Losing exits fixed: stop-loss ON, every automated position has a stop (Event log has every step)'); }catch(e){}
+  try{ if(typeof trRedraw==='function') trRedraw(); }catch(e){}
+}catch(e){ try{ occEvent('ERROR','fix losing exits',null,'loss',String(e&&e.message||e)); }catch(x){} } }
+window.__exitFixOnce=exitFixOnce;
+if(!/[?&]selftest=1/.test(location.search)){ setTimeout(exitFixOnce, 50000); }
+/* ---- LOSS GUARDS (2026-11-17, "i can not accept these loses") ----
+   The 15 Nov account lost $9,548 on 34 trades. Three causes, three guards:
+   1 · PRICE GUARD. Binance still answers for spot markets that no longer trade (XMRUSDT: frozen at 118.70 while XMR
+       trades near 500). A bot shorted the frozen quote, the exit read a real price and booked −$7,470 on $500 margin.
+       Every 10 min the spot board (24h stats) and the futures board are read: a USDT market with no trade in the last
+       hour is DEAD, and one whose spot and futures prices are more than 5% apart is MISMATCHED. riskRefuse refuses every
+       new entry on both; the fill engine never takes a dead market's spot quote. The list is kept (occ_px_bad) so it
+       works from the first second of the next load. (The stop fill also caps any loss at the margin — see feApply.)
+   2 · BURST LIMIT. After 8 h asleep two 5-minute bots opened ~28 shorts in three minutes — one market move taken 28
+       times, nearly all stopped within the hour. At most occ_burst_max (default 3) automated entries per side in any
+       15 min; your own orders, hedges and TradingView mirror trades are never limited. '0' switches it off.
+   3 · MISSED STOPS fill at the stop price — see feGapFill in the fill engine. */
+const PX_BAD_KEY='occ_px_bad';
+let pxBadMap={}; try{ pxBadMap=JSON.parse(localStorage.getItem(PX_BAD_KEY)||'{}')||{}; }catch(e){ pxBadMap={}; }
+function pxDead(sym){ const x=pxBadMap[sym]; return !!(x&&x.dead); }
+function pxBad(sym){ const x=pxBadMap[sym]; if(!x) return null; const c=String(sym).replace(/USDT$/,'');
+  return x.dead ? 'price guard: '+c+' has no trustworthy price — its Binance spot market is not trading (quote frozen at '+x.spot+(x.fut?', futures '+x.fut:'')+') — no new entries on it'
+                : 'price guard: '+c+' has two prices — spot '+x.spot+' against futures '+x.fut+' ('+x.diff+'% apart) — no new entries until they agree'; }
+async function pxCheck(){ try{
+  let spot=null, fut=null;
+  try{ spot=await (await fetch('https://data-api.binance.vision/api/v3/ticker/24hr')).json(); }catch(e){}
+  if(!Array.isArray(spot)||spot.length<200) return false;                       /* no answer: the stored list stays */
+  try{ fut=await (await fetch('https://fapi.binance.com/fapi/v1/ticker/price')).json(); }catch(e){}
+  /* the exchange's own clock (the newest stamp on each board), so a wrong PC clock cannot mark everything dead */
+  const refS=spot.reduce(function(m,x){ return Math.max(m,+x.closeTime||0); },0), fm=new Map();
+  if(Array.isArray(fut)){ const refF=fut.reduce(function(m,x){ return Math.max(m,+x.time||0); },0);
+    fut.forEach(function(x){ if(refF-(+x.time||0)<600e3&&+x.price>0) fm.set(x.symbol,+x.price); }); }
+  const out={};
+  spot.forEach(function(x){ const s=x.symbol; if(!/USDT$/.test(s)) return;
+    const p=+x.lastPrice, f=fm.get(s)||null, dead=!(+x.count>0)||refS-(+x.closeTime||0)>3600e3;
+    if(dead) out[s]={dead:1,spot:p,fut:f};
+    else if(f>0&&p>0&&Math.abs(f/p-1)>0.05) out[s]={spot:p,fut:f,diff:+(Math.abs(f/p-1)*100).toFixed(1)}; });
+  pxBadMap=out; pxCheck.at=Date.now();
+  try{ localStorage.setItem(PX_BAD_KEY,JSON.stringify(out)); }catch(e){}
+  /* a position already open on such a coin is named once a day — its P&L on the page is not to be trusted */
+  try{ const t=botAcct(), day=new Date().toDateString(), said=pxCheck.said=pxCheck.said||{};
+    (t.open||[]).concat(t.pending||[]).forEach(function(p){ const w=pxBad(p.sym); if(!w||said[p.sym]===day) return; said[p.sym]=day;
+      occEvent('RISK','price guard',String(p.sym).replace(/USDT$/,''),'loss','open '+p.dir+' '+String(p.sym).replace(/USDT$/,'')+': '+w+'. Its profit or loss on this page cannot be trusted — close it by hand.'); }); }catch(e){}
+  return true;
+}catch(e){ console.error('[price guard]',e); return false; } }
+function burstMax(){ const v=localStorage.getItem('occ_burst_max'); return v==null||v===''||isNaN(+v)?3:Math.max(0,Math.floor(+v)); }
+function burstRefuse(t,dir,tag){
+  const s=String(tag||''); if(!s||s==='manual'||/^manual/i.test(s)||s==='tv-mirror'||/^occ-hedge\|/.test(s)) return null;
+  const max=burstMax(); if(!(max>0)) return null;
+  const now=Date.now(), W=15*60e3, ids=new Set(); let first=now;
+  (t.open||[]).concat(t.closed||[]).forEach(function(p){ const ps=String(p.src||''), o=+p.openedAt||0;
+    if(p.dir!==dir||!ps||ps==='manual'||/^manual/i.test(ps)||ps==='tv-mirror'||/^occ-hedge\|/.test(ps)) return;
+    if(o>now-W&&o<=now+60e3){ ids.add(p.id); first=Math.min(first,o); } });
+  if(ids.size<max) return null;
+  return 'burst limit: '+ids.size+' automated '+dir+' positions were opened in the last 15 min — the same market move is one bet, not '+(ids.size+1)+'; the next '+dir+' is allowed in '+Math.max(1,Math.ceil((first+W-now)/60e3))+' min';
+}
+/* Once (2026-11-17, the user: "Yes, remove them"): the three XMR bot trades of 11–15 Nov were priced from two different
+   quotes (a frozen spot market at 118.70 against the real price near 500): one booked −$7,469.87 on $500 margin, two
+   banked all five targets within minutes. None of them was a market result. Their closed records are taken out of the
+   account and their P&L out of the realized total; the records are kept under occ_xmr_removed_v1, nothing else changes. */
+function xmrFixOnce(){ try{
+  if(localStorage.getItem('occ_xmrfix_v1')) return null;
+  var K=(typeof nsKey==='function')?nsKey('occ_v4_manual'):'occ_v4_manual', t=botAcct(); if(!t||!Array.isArray(t.closed)) return null;
+  var cut=Date.UTC(2026,10,17), bad=function(c){ return c&&c.sym==='XMRUSDT'&&/^occ-bot-/.test(String(c.src||''))&&(+c.closedAt||0)<cut&&isFinite(+c.pnl); };
+  var gone=t.closed.filter(bad); localStorage.setItem('occ_xmrfix_v1',String(Date.now()));
+  if(!gone.length) return 0;
+  var sum=gone.reduce(function(a,c){ return a+(+c.pnl); },0), before=+t.realized||0;
+  localStorage.setItem('occ_xmr_removed_v1',JSON.stringify({at:Date.now(),realizedBefore:before,sum:sum,records:gone}));
+  t.closed=t.closed.filter(function(c){ return !bad(c); }); t.realized=before-sum;
+  localStorage.setItem(K,JSON.stringify(t));
+  var M=function(v){ return (v<0?'−$':'+$')+Math.abs(v).toFixed(2); };
+  try{ occEvent('ACCOUNT','XMR bad-price trades removed','XMR','info',gone.length+' closed XMR records ('+M(sum)+' in total) were removed: they were priced from a frozen quote, not the market. Realized P&L '+M(before)+' → '+M(t.realized)+'. The records are kept in occ_xmr_removed_v1.'); }catch(e){}
+  try{ if(typeof toast==='function') toast('XMR bad-price trades removed — realized '+M(before)+' → '+M(t.realized)); }catch(e){}
+  try{ if(typeof trRedraw==='function') trRedraw(); }catch(e){}
+  return gone.length;
+}catch(e){ try{ occEvent('ERROR','XMR removal',null,'loss',String(e&&e.message||e)); }catch(x){} return null; } }
+window.__xmrFixOnce=xmrFixOnce;
+if(!/[?&]selftest=1/.test(location.search)){ setTimeout(xmrFixOnce, 25000); }
+/* Once (2026-11-18, the user: "restore the old history without xmr"): "Reset account" on 17 Nov 23:29 removed 172 closed
+   trades. Their records come back — from the "before reset" snapshot the reset itself saved, or, if that snapshot has
+   been trimmed away, from occ_history_restore.json (the 17 Nov 00:15 backup) — WITHOUT the XMR bad-price trades (see
+   xmrFixOnce). Only history returns: closed records, their fees and funding, and their share of the realized total.
+   Positions and waiting orders that were open at the reset are not reopened; the account as it is now is kept. */
+async function histRestoreOnce(){ try{
+  if(localStorage.getItem('occ_histrestore_v1')) return null;
+  var K=(typeof nsKey==='function')?nsKey('occ_v4_manual'):'occ_v4_manual', old=null, from='';
+  try{ var sn=(window.__paperSnaps?window.__paperSnaps():[]).filter(function(b){ return b&&b.label==='before reset'&&b.account&&Array.isArray(b.account.closed)&&b.account.closed.length; }).sort(function(x,y){ return (y.at||0)-(x.at||0); })[0];
+    if(sn){ old=sn.account; from='the "before reset" snapshot'; } }catch(e){}
+  if(!old){ try{ var j=await (await fetch('occ_history_restore.json?t='+Date.now())).json(); if(j&&j.account&&Array.isArray(j.account.closed)){ old=j.account; from='the backup of 17 Nov 00:15'; } }catch(e){} }
+  if(!old){ if((histRestoreOnce.tries=(histRestoreOnce.tries||0)+1)<4) setTimeout(histRestoreOnce,30000); return null; }
+  var t=botAcct(); t.open=t.open||[]; t.pending=t.pending||[]; t.closed=t.closed||[]; t.costs=t.costs||[];
+  var cut=Date.UTC(2026,10,17), bad=function(c){ return c&&c.sym==='XMRUSDT'&&/^occ-bot-/.test(String(c.src||''))&&(+c.closedAt||0)<cut; };
+  var key=function(c){ return c.id+'|'+c.closedAt+'|'+c.how; }, have=new Set(t.closed.map(key)), haveC=new Set(t.costs.map(function(c){ return c.t+'|'+c.amt; }));
+  var recs=old.closed.filter(function(c){ return c&&isFinite(+c.pnl)&&!bad(c)&&!have.has(key(c)); }), xmr=old.closed.filter(bad);
+  var costs=(old.costs||[]).filter(function(c){ return c&&isFinite(+c.amt)&&!haveC.has(c.t+'|'+c.amt); });
+  localStorage.setItem('occ_histrestore_v1',String(Date.now()));
+  if(!recs.length) return 0;
+  var add=recs.reduce(function(a,c){ return a+(+c.pnl); },0)+costs.reduce(function(a,c){ return a+(+c.amt); },0), before=+t.realized||0;
+  t.closed=t.closed.concat(recs).sort(function(x,y){ return (+y.closedAt||0)-(+x.closedAt||0); });
+  t.costs=t.costs.concat(costs).sort(function(x,y){ return (+y.t||0)-(+x.t||0); });
+  t.realized=before+add;
+  localStorage.setItem(K,JSON.stringify(t));
+  var M=function(v){ return (v<0?'−$':'+$')+Math.abs(v).toFixed(2); };
+  try{ occEvent('ACCOUNT','history restored',null,'info',recs.length+' closed records came back from '+from+' ('+xmr.length+' XMR bad-price records left out). Realized P&L '+M(before)+' → '+M(t.realized)+'. Positions that were open at the reset were not reopened.'); }catch(e){}
+  try{ if(typeof toast==='function') toast('History restored: '+recs.length+' closed trades, realized '+M(before)+' → '+M(t.realized)); }catch(e){}
+  try{ if(typeof trRedraw==='function') trRedraw(); }catch(e){}
+  return recs.length;
+}catch(e){ try{ occEvent('ERROR','history restore',null,'loss',String(e&&e.message||e)); }catch(x){} return null; } }
+window.__histRestoreOnce=histRestoreOnce;
+if(!/[?&]selftest=1/.test(location.search)){ setTimeout(histRestoreOnce, 30000); }
+/* ---- KEEP RUNNING IN THE BACKGROUND (2026-11-18, "kit not working and signals are wrong") ----
+   Safari nearly stops a page whose window is covered by another app: the server saw this page's 10-second poll slow to
+   one a minute and then stop while the Mac was awake and PowerPoint was in front. Bots, votes, stops and targets all
+   run on those timers. A page that is playing sound is exempt, so after your first click or key press on the page it
+   plays a tone far too quiet and too low to hear (30 Hz at 0.08% volume). Safari shows the speaker mark on the tab —
+   that mark means the kit is being kept running. localStorage occ_keepalive='0' turns it off. */
+(function(){ if(/[?&]selftest=1/.test(location.search)) return; try{ if(localStorage.getItem('occ_keepalive')==='0') return; }catch(e){}
+  var ctx=null, said=false;
+  function start(){ try{
+    if(!ctx){ var AC=window.AudioContext||window.webkitAudioContext; if(!AC) return; ctx=new AC();
+      var o=ctx.createOscillator(), g=ctx.createGain(); o.frequency.value=30; g.gain.value=0.0008; o.connect(g); g.connect(ctx.destination); o.start(); window.__keepAlive=ctx; }
+    if(ctx.state!=='running'){ var p=ctx.resume(); if(p&&p.catch) p.catch(function(){}); }
+    if(!said&&ctx.state==='running'){ said=true; try{ occEvent('SETTINGS','keep running',null,'info','the page now keeps running while Safari is behind other apps (a silent tone; the speaker mark on the tab shows it is on)'); }catch(e){} }
+  }catch(e){} }
+  ['pointerdown','keydown','touchstart'].forEach(function(ev){ document.addEventListener(ev,start,{capture:true,passive:true}); });
+  setInterval(function(){ if(ctx) start(); },30000);
+})();
+window.__pxBad=pxBad; window.__pxDead=pxDead; window.__pxCheck=pxCheck; window.__burstRefuse=burstRefuse; window.__pxBadMap=function(){ return pxBadMap; };
+if(!/[?&]selftest=1/.test(location.search)){ setTimeout(pxCheck, 3000); setInterval(pxCheck, 600e3);
+  setTimeout(function(){ try{ if(localStorage.getItem('occ_lossguards_v1')) return; localStorage.setItem('occ_lossguards_v1',String(Date.now()));
+    occEvent('PLAN','loss guards',null,'info','three guards are on from now: (1) no entry on a coin whose price cannot be trusted ('+Object.keys(pxBadMap).length+' markets listed, XMR among them) and no loss larger than a position\'s margin; (2) at most '+burstMax()+' automated entries per side in 15 min; (3) a stop passed while the page was asleep fills at the stop price.'); }catch(e){} }, 20000); }
 if(!/[?&]selftest=1/.test(location.search)){ setTimeout(config1to4Once, 36000); setInterval(function(){ try{ trialSync(); }catch(e){} }, 60000); }
 /* Once (2026-10-02 01:45, the user: "ok" to "restore" — and "never lock or freeze the dashboard"): the agreed setup had
    made 38 closed / 36 won / +$1,356 from 10-01 03:22; then Everything on (19:00), a $250 cash target, every bot also on
@@ -43303,8 +43669,11 @@ function backupDownload(b){ var a=document.createElement('a'); a.href=URL.create
   try{ toast('💾 Backup downloaded — keep it outside the browser. Restore with "Import everything" on Paper trade.'); }catch(e){} }
 window.__backupNow=backupNow;
 /* automatic backup when the server (or the app) can take it: daily, every 6 hours inside the app */
-var backupDue=function(){ try{ var lb=JSON.parse(localStorage.getItem(BACKUP_KEY)||'null'), inApp=!!(window.chrome&&window.chrome.webview); if(!(inApp||/^https?:/.test(location.protocol))) return false; return !lb||Date.now()-lb.at>(inApp?6*3600e3:864e5); }catch(e){ return false; } };
-setTimeout(function(){ if(backupDue()) backupNow(false); }, 60000);
+var backupDue=function(){ try{ var lb=JSON.parse(localStorage.getItem(BACKUP_KEY)||'null'), inApp=!!(window.chrome&&window.chrome.webview); if(!(inApp||/^https?:/.test(location.protocol))) return false; return !lb||Date.now()-lb.at>(inApp?6*3600e3:(backupDue.first?20*60e3:2*3600e3)); }catch(e){ return false; } };
+/* 2026-11-18: served by the local server the backup is taken 45 s after every page load (if the last is over 20 min old)
+   and then every 2 hours, not once a day — a day-old backup could not show what the account had done since */
+backupDue.first=true;
+setTimeout(function(){ if(backupDue()) backupNow(false); backupDue.first=false; }, 45000);
 setInterval(function(){ if(backupDue()) backupNow(false); }, 3600e3);
 /* ---- Moving to the OCC Toolkit app (2026-10-02, "make an .exe application", "yes") ----
    The app keeps its own storage, so the account is handed over ONCE: on its first start the app writes

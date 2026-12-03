@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>OCC Toolkit Power v4</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A//www.w3.org/2000/svg%22%20width%3D%221024%22%20height%3D%221024%22%20viewBox%3D%220%200%2064%2064%22%3E%3Cdefs%3E%3ClinearGradient%20id%3D%22lg%22%20x1%3D%220%22%20y1%3D%220%22%20x2%3D%221%22%20y2%3D%221%22%3E%3Cstop%20offset%3D%220%22%20stop-color%3D%22%234c8dff%22/%3E%3Cstop%20offset%3D%221%22%20stop-color%3D%22%2326a69a%22/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect%20width%3D%2264%22%20height%3D%2264%22%20rx%3D%2214%22%20fill%3D%22url%28%23lg%29%22/%3E%3Cg%20stroke%3D%22%23fff%22%20stroke-width%3D%223%22%20stroke-linecap%3D%22round%22%3E%3Cline%20x1%3D%2218%22%20y1%3D%2218%22%20x2%3D%2218%22%20y2%3D%2246%22/%3E%3Cline%20x1%3D%2232%22%20y1%3D%2212%22%20x2%3D%2232%22%20y2%3D%2240%22/%3E%3Cline%20x1%3D%2246%22%20y1%3D%2222%22%20x2%3D%2246%22%20y2%3D%2252%22/%3E%3C/g%3E%3Crect%20x%3D%2214%22%20y%3D%2224%22%20width%3D%228%22%20height%3D%2214%22%20rx%3D%222%22%20fill%3D%22%23fff%22/%3E%3Crect%20x%3D%2228%22%20y%3D%2216%22%20width%3D%228%22%20height%3D%2216%22%20rx%3D%222%22%20fill%3D%22%23fff%22/%3E%3Crect%20x%3D%2242%22%20y%3D%2230%22%20width%3D%228%22%20height%3D%2214%22%20rx%3D%222%22%20fill%3D%22%23fff%22/%3E%3Cpath%20d%3D%22M10%2048%20L26%2036%20L36%2042%20L54%2020%22%20fill%3D%22none%22%20stroke%3D%22%23f5a623%22%20stroke-width%3D%223.5%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22/%3E%3C/svg%3E">
 <script>
 /* ---- Take-profit rungs that never repeat (2026-10-30, "some TPs are the same — TP2 same as 3, 4, 5") ----
    Rung k sits k × base from entry (base = step target ÷ original size). When that would pass the cap, the rungs used to
@@ -1340,9 +1341,16 @@ button:focus-visible,select:focus-visible,input:focus-visible,.apptab:focus-visi
 
 <header class="appbar">
   <div class="brand">
+    <svg class="kitlogo" width="34" height="34" viewBox="0 0 64 64" aria-label="logo" style="flex:0 0 auto;display:block"><defs><linearGradient id="occlg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4c8dff"/><stop offset="1" stop-color="#26a69a"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#occlg)"/><g stroke="#fff" stroke-width="3" stroke-linecap="round"><line x1="18" y1="18" x2="18" y2="46"/><line x1="32" y1="12" x2="32" y2="40"/><line x1="46" y1="22" x2="46" y2="52"/></g><rect x="14" y="24" width="8" height="14" rx="2" fill="#fff"/><rect x="28" y="16" width="8" height="16" rx="2" fill="#fff"/><rect x="42" y="30" width="8" height="14" rx="2" fill="#fff"/><path d="M10 48 L26 36 L36 42 L54 20" fill="none" stroke="#f5a623" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
     <div class="mark">OCC</div>
     <div class="bname"><b>OCC Toolkit</b>
       <span>Research &amp; paper trading &middot; live Binance public data &middot; no account, no keys <b id="occ_build" style="margin-left:6px;font:600 10px var(--mono);color:var(--accent)" title="the build this tab is running. After a new build press F5 — if this stamp does not change, the reload did not happen."></b></span></div>
+  </div>
+  <!-- the three market kits (2026-12-03): separate pages, opened in a new tab so this page keeps running -->
+  <div class="kitlinks" style="display:flex;gap:6px;margin-left:14px;flex:none">
+    <a href="OCC_Kit_Spot.html" target="_blank" rel="noopener" title="Spot kit: long-only signals, no leverage" style="color:#22c55e;border:1px solid #2b3445;border-radius:8px;padding:4px 9px;font:600 12px system-ui;text-decoration:none;white-space:nowrap">🟢 Spot</a>
+    <a href="OCC_Kit_Futures.html" target="_blank" rel="noopener" title="Futures kit: long and short signals with stop, size and liquidation" style="color:#f0b90b;border:1px solid #2b3445;border-radius:8px;padding:4px 9px;font:600 12px system-ui;text-decoration:none;white-space:nowrap">⚡ Futures</a>
+    <a href="OCC_Kit_CoinM_Grid.html" target="_blank" rel="noopener" title="Coin-M and grid bot kit" style="color:#a78bfa;border:1px solid #2b3445;border-radius:8px;padding:4px 9px;font:600 12px system-ui;text-decoration:none;white-space:nowrap">🪙 Coin-M · Grid</a>
   </div>
   <div class="barsp"></div>
   <div id="bar_run" class="barrun" hidden title="running in the background — click to show the progress panel">
@@ -35328,10 +35336,47 @@ function sumView(){
     <div class="cmdsub" style="margin-bottom:10px">Read the <b>Verdict</b> first. <b style="color:var(--long)">LONG</b> or <b style="color:var(--short)">SHORT</b>: most indicators on 1h agree and 4h does not disagree. <b>WAIT</b>: they are mixed or the two timeframes disagree. <b style="color:var(--accent)">★ STRONG</b>: 1h and 4h both clearly agree and no bot voted against. This sums up what the tools say right now. It is not a back-tested strategy and it places no order.</div>
     <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px">${fb('all','All',all.length)}${fb('strong','★ Strong only',n.strong)}${fb('LONG','Long',n.LONG)}${fb('SHORT','Short',n.SHORT)}${fb('WAIT','Wait',n.WAIT)}<button data-sum="run" ${sumS.busy?'disabled':''} style="margin-left:auto">Refresh now</button></div>
     <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="text-align:left" class="dim"><th style="${td}">Coin</th><th style="${td}">Verdict</th><th style="${td}">Indicators 1h</th><th style="${td}">Indicators 4h</th><th style="${td}">Bots 24 h</th><th style="${td}">In plain words</th><th style="${td}"></th></tr></thead>
-    <tbody>${rows||'<tr><td colspan="7" class="dim" style="'+td+'">No coin matches this filter right now.</td></tr>'}</tbody></table></div></div>`;
+    <tbody>${rows||'<tr><td colspan="7" class="dim" style="'+td+'">No coin matches this filter right now.</td></tr>'}</tbody></table></div></div>`+sumAiCard(all);
+}
+/* Claude AI analyst on the 🧭 Summary page (2026-12-03, "add it" — same panel as crypto_signal_dashboard.html).
+   Sends the summary rows (verdict, 1h/4h indicator votes, bot votes, price) to Anthropic with the user's own API key,
+   kept only in this browser's localStorage and sent only to Anthropic. Reading only: no orders, not advice. */
+sumS.ai={busy:false,text:''}; let sumAiCtx=[];
+function sumAiCard(all){
+  sumAiCtx=all.filter(x=>x.verdict).map(x=>({coin:x.sym,price:x.px,verdict:x.verdict,strong:x.strong,why:x.why,
+    h1:x.r.h1?x.r.h1.votes.map(v=>({n:v.name,d:v.dir,note:v.note||undefined})):null,
+    h4:x.r.h4?x.r.h4.votes.map(v=>({n:v.name,d:v.dir})):null,botsLong:x.bl,botsShort:x.bs}));
+  const esc=t=>String(t).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+  const k=localStorage.getItem('anthropicKey')||'';
+  return `<div class="dcard" style="margin-top:12px"><h3><span>🤖 Claude AI analyst</span><span class="dim" style="font:11px var(--mono)">${sumAiCtx.length} coins read</span></h3>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+      <label class="dim" style="font-size:12px">Your Anthropic API key<br><input id="sumAiKey" type="password" style="width:320px" placeholder="${k?'saved in this browser':'sk-ant-…'}"></label>
+      <button data-sum="ai" class="primary" ${sumS.ai.busy||!sumAiCtx.length?'disabled':''}>${sumS.ai.busy?'Claude is analysing…':'Ask Claude to analyse'}</button>
+      ${k?'<button data-sum="aiforget" style="font-size:11px">Forget key</button>':''}</div>
+    <div style="white-space:pre-wrap;margin-top:12px;line-height:1.55">${sumS.ai.text?esc(sumS.ai.text):'Claude reads the summary above (verdicts, every 1h and 4h indicator, bot votes, prices) and writes a plain-English read: which coins look best, where the tools disagree, and when the honest answer is to wait. Uses your own API key, stored only in this browser and sent only to Anthropic; each analysis costs a few cents.'}</div></div>`;
+}
+async function sumAsk(){
+  const inp=document.getElementById('sumAiKey'), typed=inp&&inp.value.trim();
+  if(typed)localStorage.setItem('anthropicKey',typed);
+  const key=localStorage.getItem('anthropicKey');
+  if(!key){ sumS.ai.text='Paste your Anthropic API key first (console.anthropic.com).'; render(); return; }
+  if(!sumAiCtx.length){ sumS.ai.text='Wait for the summary to finish reading the coins first.'; render(); return; }
+  sumS.ai.busy=true; sumS.ai.text=''; render();
+  try{
+    const {default:Anthropic}=await import('https://esm.sh/@anthropic-ai/sdk');
+    const client=new Anthropic({apiKey:key,dangerouslyAllowBrowser:true});
+    const res=await client.beta.messages.create({
+      model:'claude-opus-5-5',max_tokens:4000,output_config:{effort:'medium'},
+      betas:['server-side-fallback-2026-07-01'],fallbacks:'default',
+      system:'You are a disciplined crypto technical analyst reviewing the Summary page of a trading toolkit. Each coin has a rule-based verdict (LONG / SHORT / WAIT, STRONG when 1h and 4h agree and no bot disagrees), the individual 1h and 4h indicator votes (d: 1 long, -1 short, 0 neutral), and bot strategy votes from the last 24 h. Give a short plain-English read: overall market tone, the 2-4 cleanest setups and why, coins where the tools conflict, and what would invalidate each idea. Speak in probabilities, never certainties, and say clearly when the honest answer is to wait. You do not place trades and this is not financial advice. Under 300 words, short headed sections.',
+      messages:[{role:'user',content:'Summary as JSON ('+new Date().toISOString()+'):\n'+JSON.stringify(sumAiCtx)}]});
+    sumS.ai.text=res.stop_reason==='refusal'?'Claude declined this request.':res.content.filter(c=>c.type==='text').map(c=>c.text).join('\n');
+  }catch(e){ sumS.ai.text='Error: '+(e&&e.status===401?'invalid API key':(e&&e.message)||e); }
+  finally{ sumS.ai.busy=false; if(mode==='summary')render(); }
 }
 ROOT.addEventListener('click',e=>{ const el=e.target.closest&&e.target.closest('[data-sum]'); if(!el||mode!=='summary')return;
   const i=el.dataset.sum.indexOf(':'), k=i<0?el.dataset.sum:el.dataset.sum.slice(0,i), v=i<0?'':el.dataset.sum.slice(i+1);
+  if(k==='ai'){ sumAsk(); return; } if(k==='aiforget'){ localStorage.removeItem('anthropicKey'); render(); return; }
   if(k==='f')sumS.f=v; else if(k==='open')sumS.open[v]=!sumS.open[v]; else if(k==='run'){ sumS.at=0; sumRun(); return; }
   render(); });
 function render(){const m={dash,signals,positions,trace,logs:logView,health:healthView,live:liveView,whale:whaleView,chain:chainView,alerts:alertsView,trade:tradeView,big:bigView,fg:fgView,wild:wildView,liqmap:lmView,delta:dfView,manage:mgView,grid:grView,status:stView,struct:saView,emerg:emView,kpi:kpiView,range:rgView,movers:mvView,game:gmView,guess:gsView,crash:crView,placed:plView,hilo:hlView,chart:chView,mycoins:myView,gaps:gpView,backtest:btView,swing:swView,best6:b6View,lossrev:lrView,pairs:pxView,final:fnView,summary:sumView};$('view').innerHTML=(m[mode]||dash)()}

@@ -29039,7 +29039,9 @@ async function pxRanges(){
   pxRangeBusy=false;
 }
 
-const PX_QUOTES=['BTC','ETH','BNB','SOL','XRP'];
+/* USDT added 2026-12-04 ("for swap also show the comparison with usdt"): COIN/USDT is a real market, so it gets the same
+   30-day position and swap read — "swap ETH → USDT" near the top of its month is stepping out to cash at a good price. */
+const PX_QUOTES=['USDT','BTC','ETH','BNB','SOL','XRP'];
 /* How far a real market's 24h change may sit from the same ratio computed out of
    the two USDT legs before the real print stops being believable. Both describe
    the identical thing, so on a market anyone is trading they agree to well
@@ -29056,6 +29058,8 @@ function pxRows(){
   const out=[];
   quotes.forEach(q=>base.forEach(c=>{
     if(c===q)return;
+    if(q==='USDT'){ const L=pxIdx[c+'USDT']; if(L&&isFinite(L.px)&&L.px>0)
+      out.push({pair:c+'/USDT',sym:c+'USDT',coin:c,quote:'USDT',px:L.px,ch:L.ch,qv:L.qv,real:true,inv:false,usd:L.ch,qusd:0}); return; }
     const legA=pxIdx[c+'USDT'], legB=pxIdx[q+'USDT'];
     const canDerive=legA&&legB&&isFinite(legA.px)&&isFinite(legB.px)&&legB.px>0;
     const dPx=canDerive?legA.px/legB.px:null;
@@ -29107,7 +29111,7 @@ function pxView(){
   const rows=pxRows();
   const head=`<div class="controls">
     <div><label>Swap against</label><select id="cm_pxq">
-      ${[...PX_QUOTES.map(q=>[q,q]),['ALL','all five']].map(([v,l])=>
+      ${[...PX_QUOTES.map(q=>[q,q]),['ALL','all six']].map(([v,l])=>
         `<option value="${v}"${pxQuote===v?' selected':''}>${l}</option>`).join('')}
     </select></div>
     <div><label>Order</label><select id="cm_pxsort">
@@ -29145,7 +29149,7 @@ function pxView(){
   <div class="wrap"><table><thead><tr>
     <th>Pair</th><th class="num">Rate</th><th class="num">24h</th>
     <th class="num">30-day position</th><th>Swap read</th>
-    <th class="num">vs USDT</th><th>Market</th><th></th></tr></thead><tbody>
+    <th class="num" title="the coin's own 24h move against USDT">coin vs USDT</th><th class="num" title="the coin you would swap into, 24h against USDT">other vs USDT</th><th>Market</th><th></th></tr></thead><tbody>
     ${rows.map(r=>{
       const sw=pxSwap(r), R=r.sym&&pxRange[r.sym];
       return `<tr style="${sw.cls==='pos'?'background:rgba(42,212,164,.06)':''}">
@@ -29159,6 +29163,7 @@ function pxView(){
         :'<span class="dim">…</span>'}</td>
       <td style="min-width:190px">${sw.txt}<div class="cmdsub" style="margin:1px 0 0">${sw.sub}</div></td>
       <td class="num ${r.usd==null?'dim':r.usd>=0?'pos':'neg'}">${r.usd==null?'–':(r.usd>=0?'+':'')+fmt(r.usd,2)+'%'}</td>
+      <td class="num ${r.quote==='USDT'||r.qusd==null?'dim':r.qusd>=0?'pos':'neg'}" title="${r.quote} against USDT, 24h">${r.quote==='USDT'?'USDT':r.qusd==null?'–':(r.qusd>=0?'+':'')+fmt(r.qusd,2)+'%'}</td>
       <td>${r.real
         ? `<span class="dtag" style="color:var(--long);border-color:var(--long)"
              title="a real Binance market with its own order book${r.inv?' — listed as '+r.sym+' and shown inverted':''}">REAL${r.inv?' \u21c5':''}</span>`
@@ -29180,6 +29185,7 @@ function pxView(){
     going — that is exactly what a trend is, and this toolkit's own six-month test found that trading
     <i>against</i> a trend lost money while trading with it made money. So read this as the price of
     the swap, not as a signal that the move is over.
+    <br><br><b>Against USDT.</b> Pick <b>USDT</b> to read each coin against cash: near the top of its 30 days, "swap → USDT" is taking profit at one of the better prices of the month; near the bottom, "swap USDT →" is buying at one of the cheaper ones. On every pair, <b>coin vs USDT</b> and <b>other vs USDT</b> show which leg moved, so you can see whether a ratio rose because your coin rose or because the other one fell.
     <br><br><b>REAL, DERIVED, THIN BOOK.</b> REAL is a market you can trade directly, with its own
     book and candles; a &#8645; means Binance lists it the other way up and it is shown inverted.
     DERIVED is arithmetic on two USDT prices — useful as a reading, but a swap means two trades and

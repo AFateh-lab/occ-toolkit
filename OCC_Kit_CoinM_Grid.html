@@ -327,7 +327,7 @@ function botVotes(base){
 }
 let TVLAST={};
 async function loadTV(){
-  if(!/^http/.test(location.protocol))return;
+  if(!/^http/.test(location.protocol)||!/^(127\.0\.0\.1|localhost)$/.test(location.hostname))return;   /* the alerts live on occ_server.py on this Mac only */
   try{let list=await fetch('/tv-signals',{cache:'no-store'}).then(r=>r.ok?r.json():[]);
     if(list&&!Array.isArray(list))list=[list];
     const out={};

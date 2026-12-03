@@ -35510,7 +35510,11 @@ function mPct(s){ return s.r * (s.R / s.entry * 100) * s.lev; }
 
 return {candles:candles,ema:ema,signalsFor:signalsFor}; })();
 const OS={busy:false,at:0,list:[],err:'',bad:[],side:0,coins:[]};
+/* coin picker (2026-12-04): '' = ★ My list, else the coins the user typed/chose */
+function osPick(){try{return localStorage.getItem('occ_os_pick')||''}catch(e){return ''}}
+function osSetPick(v){v=String(v||'').toUpperCase().split(/[\s,]+/).map(x=>x.replace(/USDT$/,'').replace(/[^A-Z0-9]/g,'')).filter(Boolean);v=[...new Set(v)].join(' ');try{localStorage.setItem('occ_os_pick',v)}catch(e){}OS.at=0;OS.list=[];osLoad()}
 function osCoins(){
+  const pk=osPick(); if(pk)return pk.split(' ');
   try{ for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);
     if(k&&k.indexOf('occ_v4_picks')===0){const p=JSON.parse(localStorage.getItem(k)||'{}')||{};
       const L=[...new Set([].concat(Array.isArray(p.basket)?p.basket:[],Array.isArray(p.radar)?p.radar:[]).map(x=>String(x||'').toUpperCase().replace(/USDT$|USDC$|USD_PERP$/,'').replace(/[^A-Z0-9]/g,'')).filter(Boolean))];
@@ -35518,7 +35522,7 @@ function osCoins(){
   return ['BTC','ETH','BNB','SOL','XRP','DOGE','ADA','LINK','AVAX','LTC'];
 }
 async function osLoad(){
-  if(OS.busy)return; OS.busy=true; OS.err=''; if(mode==='occsig')render();
+  if(OS.busy){OS.again=true;return} OS.busy=true; OS.again=false; OS.err=''; if(mode==='occsig')render();
   try{ const list=osCoins(), B={}, bad=[]; OS.coins=list;
     B.BTC=await OSE.candles('BTC','4h');
     const todo=list.filter((k,i,a)=>k!=='BTC'&&a.indexOf(k)===i); let at=0;
@@ -35528,12 +35532,14 @@ async function osLoad(){
     let all=[]; list.forEach(k=>{if(B[k])all=all.concat(OSE.signalsFor(k,B[k],tr,'4h'))});
     OS.list=all; OS.bad=bad; OS.at=Date.now();
   }catch(e){OS.err=e.message||String(e)}
-  OS.busy=false; if(mode==='occsig')render();
+  OS.busy=false; if(OS.again){OS.again=false;return osLoad()} if(mode==='occsig')render();
 }
 function osStart(){ if(!OS.at||Date.now()-OS.at>15*60e3)osLoad(); }
 setInterval(()=>{if(mode==='occsig'&&!OS.busy&&Date.now()-OS.at>15*60e3)osLoad()},60e3);
 document.addEventListener('click',e=>{const t=e.target.closest&&e.target.closest('[data-os]');if(!t)return;const v=t.dataset.os;
-  if(v==='re')osLoad();else{OS.side=+v;render()}});
+  if(v==='re')osLoad();else if(v==='go'){const i=document.getElementById('osPickIn');osSetPick(i?i.value:'')}else if(v==='my')osSetPick('');else{OS.side=+v;render()}});
+document.addEventListener('change',e=>{if(e.target&&e.target.id==='osPickSel'&&e.target.value){const i=document.getElementById('osPickIn');osSetPick(e.target.value==='MY'?'':e.target.value)}});
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target&&e.target.id==='osPickIn')osSetPick(e.target.value)});
 function osView(){
   const e=x=>String(x).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   const fp=p=>{const a=Math.abs(p);return p.toLocaleString('en-US',{maximumFractionDigits:a>=1000?1:a>=1?3:a>=0.01?5:8})};
@@ -35549,10 +35555,17 @@ function osView(){
   const head='<tr><th>Coin</th><th>Side</th><th>Posted</th><th>Entry</th><th>Stop</th><th>Targets T1–T5</th><th>Now</th><th>Result</th><th>Lev</th><th>Status</th></tr>';
   const btn=(v,l)=>`<button data-os="${v}" class="${OS.side===v?'on primary':''}">${l}</button>`;
   const st=OS.busy?'reading 4h candles…':OS.err?'could not read: '+OS.err:OS.at?'updated '+new Date(OS.at).toLocaleTimeString()+' · re-read every 15 min':'';
-  return `<h2>📣 OCC Signals — open calls on your ★ coins</h2>
+  const pk=osPick(), POP=['BTC','ETH','SOL','XRP','BNB','DOGE','ADA','TRX','LINK','AVAX','SUI','LTC','DOT','NEAR','TON','PEPE','SHIB','APT','ARB','OP','INJ','TAO','WIF','FET','AAVE','UNI'];
+  const picker=`<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:10px 0;padding:8px;border:1px solid rgba(255,255,255,.12);border-radius:8px">
+   <b>🪙 Coin:</b>
+   <select id="osPickSel" style="min-width:120px"><option value="">Choose…</option><option value="MY" ${pk?'':'selected'}>★ My list</option>${POP.map(c=>`<option value="${c}" ${pk===c?'selected':''}>${c}</option>`).join('')}</select>
+   <span style="opacity:.7">or type any coin(s):</span>
+   <input id="osPickIn" value="${e(pk)}" placeholder="e.g. BTC or SOL ETH PEPE" style="min-width:200px">
+   <button data-os="go" class="primary">Show signals</button>${pk?'<button data-os="my">Back to ★ My list</button>':''}</div>`;
+  return `<h2>📣 OCC Signals — open calls on ${pk?e(pk):'your ★ coins'}</h2>${picker}
   <div class="banner">The same calls as the OCC Signals page, on the 4h chart: entry on a SuperTrend 10/2 flip that agrees with BTC's 4h 20/50 EMA trend, stop 3 ATR away, five targets 0.5R apart (a fifth out at each, stop to entry after T1), closed after 10 candles. Lev = leverage at which a full stop costs about 30% of the margin. Backtested 2023–2026 on 16 majors at about +0.29R a trade — expect less live. Analysis only, not advice.</div>
   <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:10px 0">${btn(0,'All')}${btn(1,'Longs only (spot)')}${btn(-1,'Shorts only')}<button data-os="re">Refresh now</button>
-  <span style="opacity:.7;font-size:12px">${e(st)} · ${OS.coins.length} coins from ★ My list${OS.bad.length?' · not on Binance spot: '+e(OS.bad.join(' ')):''}</span>
+  <span style="opacity:.7;font-size:12px">${e(st)} · ${OS.coins.length} coin${OS.coins.length===1?'':'s'} ${pk?'you picked':'from ★ My list'}${OS.bad.length?' · not on Binance spot: '+e(OS.bad.join(' ')):''}</span>
   <a href="OCC_Golden_Signals.html" target="_blank" style="margin-left:auto">Open OCC Signals ↗</a></div>
   <div style="overflow-x:auto"><table><thead>${head}</thead><tbody>${open.length?open.map(row).join(''):`<tr><td colspan="10" style="opacity:.7">${OS.at?'No open signal on these coins right now.':'…'}</td></tr>`}</tbody></table></div>
   ${shut.length?`<h3 style="margin-top:16px">Closed in the last 3 days</h3><div style="overflow-x:auto"><table><thead>${head}</thead><tbody>${shut.map(row).join('')}</tbody></table></div>`:''}`;
@@ -38684,7 +38697,27 @@ function botSet(id,on){ var o=botJ(BOT_ON_KEY,{}); if(on)o[id]=true; else delete
    more of the per-minute budget than scanners and engines, so a bot check never
    queues behind a scanner round (17:06–17:10 on 2026-09-25: the 1d bots waited a
    whole tick behind the scanner plan loop). Binance ignores the extra parameter. */
-function botJget(p){ p=p+'#lane=bot'; /* a FRAGMENT: the browser strips it before sending (a query parameter made Binance answer without CORS headers — every bot fetch "Failed to fetch", 17:12–17:18) */ if(window.__botJget) return window.__botJget(p); return fetch('https://api.binance.com'+p).then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); }); }
+/* Coins Binance spot does not list (2026-12-03, "fix the XAGUSDT errors"): XAG and other futures-only coins on ★ My list
+   were asked for spot candles by every bot; Binance answers 400 without CORS headers, so each try was a red console
+   error and then the same request went to five more spot venues that do not list them either. The list of pairs spot is
+   TRADING (exchangeInfo, weight 20, kept 12 h; the price list still carries halted pairs like CRO) is read once and a candle request for a coin outside it fails at once, before any
+   request — the bots treat that like before: no candles for that coin, rest an hour. If the list cannot be read,
+   everything is asked as before. */
+var SPOT_SYMS=null, SPOT_SYMS_LOAD=null;
+function spotSymsLoad(){
+  if(SPOT_SYMS) return Promise.resolve(SPOT_SYMS);
+  try{ var c=JSON.parse(localStorage.getItem('occ_spot_trading')||'null'); if(c&&c.at>Date.now()-12*36e5&&c.list&&c.list.length>100){ SPOT_SYMS=new Set(c.list); return Promise.resolve(SPOT_SYMS); } }catch(e){}
+  if(!SPOT_SYMS_LOAD) SPOT_SYMS_LOAD=(window.__botJget?window.__botJget('/api/v3/exchangeInfo?symbolStatus=TRADING&showPermissionSets=false#lane=bot'):fetch('https://data-api.binance.vision/api/v3/exchangeInfo?symbolStatus=TRADING&showPermissionSets=false').then(function(r){ return r.json(); }))
+    .then(function(j){ var a=j&&j.symbols; if(Array.isArray(a)&&a.length>100){ var L=a.map(function(x){ return x.symbol; }); SPOT_SYMS=new Set(L); try{ localStorage.setItem('occ_spot_trading',JSON.stringify({at:Date.now(),list:L})); }catch(e){} } return SPOT_SYMS; })
+    .catch(function(){ return null; }).then(function(r){ SPOT_SYMS_LOAD=null; return r; });
+  return SPOT_SYMS_LOAD;
+}
+async function notOnSpot(sym){ var S=await spotSymsLoad(); return !!(S&&sym&&!S.has(sym)); }
+window.__notOnSpot=notOnSpot;
+function botJget(p){ var m=/^\/api\/v3\/klines\?symbol=([A-Z0-9]+)/.exec(p);
+  if(m) return notOnSpot(m[1]).then(function(no){ if(no) throw new Error('HTTP 400 (not on Binance spot)'); return botJget0(p); });
+  return botJget0(p); }
+function botJget0(p){ p=p+'#lane=bot'; /* a FRAGMENT: the browser strips it before sending (a query parameter made Binance answer without CORS headers — every bot fetch "Failed to fetch", 17:12–17:18) */ if(window.__botJget) return window.__botJget(p); return fetch('https://api.binance.com'+p).then(function(r){ if(!r.ok) throw new Error('HTTP '+r.status); return r.json(); }); }
 function botParse(k){ return {T:k.map(function(x){return +x[0]}),O:k.map(function(x){return +x[1]}),H:k.map(function(x){return +x[2]}),L:k.map(function(x){return +x[3]}),C:k.map(function(x){return +x[4]}),V:k.map(function(x){return +x[5]})}; }
 /* ---- Candles from any venue that answers (2026-09-25 18:45: "mexc, bybit, bitget, okx,
    others — for the server not to be busy"). Every source is converted to Binance's row
@@ -38739,6 +38772,7 @@ function botAgg10(rows){
 window.__botAgg10=botAgg10;
 async function botKlines(sym,tf,limit){
   if(tf==='10m'){ var r5=await botKlines(sym,'5m',Math.min(1000,2*(limit||300)+2)); return botAgg10(r5); }
+  if(await notOnSpot(sym)) throw new Error('not on Binance spot (futures-only coin) — no spot candles on any venue');
   var ms=TF_MS[tf]||144e5, order=CANDLE_SRC.slice(), last=CANDLE_LAST[tf];
   if(last){ var i=order.findIndex(function(s){return s.id===last}); if(i>0) order.unshift(order.splice(i,1)[0]); }
   var errs=[];

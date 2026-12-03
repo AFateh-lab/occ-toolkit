@@ -1,0 +1,506 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OCC Futures Kit</title>
+<link rel="icon" type="image/png" href="icons/OCC_Kit_Futures.png"><link rel="apple-touch-icon" href="icons/OCC_Kit_Futures.png">
+<style>
+:root{--bg:#0b0e14;--card:#121722;--line:#232b3a;--fg:#e9f0f8;--dim:#8a97a8;--accent:#f0b90b;--long:#22c55e;--short:#ef4444;--warn:#f59e0b;--mono:ui-monospace,SFMono-Regular,Menlo,monospace}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--fg);font:14px system-ui,-apple-system,sans-serif}
+header{display:flex;align-items:center;gap:14px;padding:14px 20px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.mark{background:var(--accent);color:#081018;font-weight:900;border-radius:8px;padding:6px 10px;letter-spacing:.5px}
+header b.t{font-size:17px}header .m{font:700 11px var(--mono);border:1px solid var(--accent);color:var(--accent);border-radius:20px;padding:3px 10px}
+nav{margin-left:auto;display:flex;gap:6px;flex-wrap:wrap}nav a{color:var(--dim);text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:5px 10px;font-size:12px}
+nav a.on{color:var(--accent);border-color:var(--accent)}
+main{padding:16px 20px;max-width:1500px;margin:0 auto}
+.banner{background:#151c29;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:8px;padding:10px 14px;margin-bottom:12px;color:#c9d4e2;font-size:13px}
+.banner.warn{border-left-color:var(--warn)}
+.controls{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end;margin-bottom:12px}
+.controls label{display:block;font-size:11px;color:var(--dim);margin-bottom:3px}
+input,select,button{background:#0f141d;color:var(--fg);border:1px solid var(--line);border-radius:7px;padding:6px 9px;font:inherit}
+input[type=number]{width:110px;font-family:var(--mono)}#coins{width:min(560px,90vw);font-family:var(--mono);font-size:12px}
+button{cursor:pointer}button:hover{border-color:var(--accent)}button.on{border-color:var(--accent);color:var(--accent);font-weight:700}
+button.primary{background:var(--accent);color:#081018;font-weight:800;border-color:var(--accent)}button:disabled{opacity:.5;cursor:default}
+button.sm{font-size:11px;padding:3px 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px 16px;margin-bottom:16px}
+.card h3{margin:0 0 6px;font-size:16px}.sub{color:var(--dim);font-size:12.5px;margin-bottom:10px;line-height:1.5}
+.filters{display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px}.filters button{font-size:12px;padding:4px 11px}
+.wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;font-size:12.5px}
+th{text-align:left;color:var(--dim);font-weight:600;padding:7px 9px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:8px 9px;border-bottom:1px solid var(--line);vertical-align:top}td:last-child{white-space:nowrap}
+.pill{display:inline-block;min-width:66px;text-align:center;padding:4px 9px;border-radius:6px;font-weight:800;border:1px solid}
+.strong{font:700 10px var(--mono);color:var(--accent);margin-top:3px}
+.pos{color:var(--long)}.neg{color:var(--short)}.dim{color:var(--dim)}.warnc{color:var(--warn)}.mono{font:11px var(--mono)}
+.vrow{display:flex;gap:8px;justify-content:space-between;border-bottom:1px solid var(--line);padding:2px 0}
+footer{color:var(--dim);font-size:12px;padding:6px 20px 30px;max-width:1500px;margin:0 auto;line-height:1.5}
+</style></head><body>
+<header><div class="mark">OCC</div><b class="t">OCC Futures Kit</b><span class="m">USDT-M FUTURES · long & short · leverage</span>
+<nav><a href="OCC_Kit_Spot.html" class="">🟢 Spot kit</a><a href="OCC_Kit_Futures.html" class="on">⚡ Futures kit</a><a href="OCC_Kit_CoinM_Grid.html" class="">🪙 Coin-M + Grid kit</a><a href="OCC_Toolkit_Power_v4.html">OCC Toolkit ↗</a></nav></header>
+<main>
+<div class="banner"><b>Analysis only.</b> For leveraged USDT-margined perpetuals: long and short, with stop, position size, margin and estimated liquidation. Signals come from the main kit's own indicator stack (EMA 50/200, daily trend, SuperTrend, Ichimoku, ADX, RSI, MACD, UT Bot, WaveTrend, Squeeze, market structure) read with the 🧭 Summary rule, plus the bots' votes and TradingView alerts when the OCC server is running. Public Binance data only: no account, no API keys, no orders. Not a back-tested strategy and not personal investment advice — check every number on the exchange before acting.</div>
+<div class="controls" id="settings"></div>
+<div class="controls"><div><label id="coinsrc">Coins</label><input id="coins" spellcheck="false"></div>
+<button id="coinsave">Use these coins</button><button id="coinreset" title="forget the list saved here and follow the main kit's ★ My list again">Follow ★ My list</button>
+<button class="primary" id="refresh">Refresh now</button><span class="dim mono" id="status"></span></div>
+<div id="boards"></div>
+</main>
+<footer>Liquidation is an isolated-margin estimate from your leverage and maintenance-margin setting; the exchange price differs by fees and tiers. Built by kits_src/build.py from the indicator code in OCC_Toolkit_Power_v4.html. Settings are kept in this browser only.</footer>
+<script>
+const SMA=(a,p)=>{const o=[];let s=0;for(let i=0;i<a.length;i++){s+=a[i];if(i>=p)s-=a[i-p];
+  o.push(i>=p-1?s/p:null)}return o};
+const EMA=(a,p)=>{const k=2/(p+1),o=new Array(a.length).fill(null);
+  if(a.length<p)return o;let e=0;for(let i=0;i<p;i++)e+=a[i];e/=p;o[p-1]=e;
+  for(let i=p;i<a.length;i++){e=a[i]*k+e*(1-k);o[i]=e}return o};
+const RMA=(a,p)=>{const o=new Array(a.length).fill(null);
+  if(a.length<p)return o;let e=0;for(let i=0;i<p;i++)e+=a[i];e/=p;o[p-1]=e;
+  for(let i=p;i<a.length;i++){e=(e*(p-1)+a[i])/p;o[i]=e}return o};
+const WMA=(a,p)=>{const o=new Array(a.length).fill(null),d=p*(p+1)/2;
+  for(let i=p-1;i<a.length;i++){let s=0;for(let j=0;j<p;j++)s+=a[i-j]*(p-j);o[i]=s/d}return o};
+const HMA=(a,p)=>{const h=WMA(a,Math.round(p/2)).map((x,i)=>x==null||WMA(a,p)[i]==null?null:2*x-WMA(a,p)[i]);
+  const c=h.map(x=>x==null?0:x);const w=WMA(c,Math.round(Math.sqrt(p)));
+  return w.map((x,i)=>h[i]==null?null:x)};
+const STD=(a,p)=>{const m=SMA(a,p),o=new Array(a.length).fill(null);
+  for(let i=p-1;i<a.length;i++){let s=0;for(let j=0;j<p;j++)s+=(a[i-j]-m[i])**2;o[i]=Math.sqrt(s/p)}return o};
+const HIGHEST=(a,p)=>a.map((_,i)=>i<p-1?null:Math.max(...a.slice(i-p+1,i+1)));
+const LOWEST =(a,p)=>a.map((_,i)=>i<p-1?null:Math.min(...a.slice(i-p+1,i+1)));
+const CHG=a=>a.map((x,i)=>i?x-a[i-1]:null);
+function LINREG(a,p){const o=new Array(a.length).fill(null);
+  for(let i=p-1;i<a.length;i++){let sx=0,sy=0,sxx=0,sxy=0;
+    for(let j=0;j<p;j++){const x=j,y=a[i-p+1+j];sx+=x;sy+=y;sxx+=x*x;sxy+=x*y}
+    const d=p*sxx-sx*sx;if(!d)continue;const m=(p*sxy-sx*sy)/d,b=(sy-m*sx)/p;
+    o[i]=m*(p-1)+b}return o}
+
+const src=(k,f)=>k.map(f);
+const HL2=k=>src(k,x=>(x.h+x.l)/2), HLC3=k=>src(k,x=>(x.h+x.l+x.c)/3);
+const CLOSE=k=>src(k,x=>x.c);
+function TR(k){return k.map((c,i)=>i?Math.max(c.h-c.l,Math.abs(c.h-k[i-1].c),Math.abs(c.l-k[i-1].c)):c.h-c.l)}
+const ATR=(k,p)=>RMA(TR(k),p);
+
+function RSI(a,p){const ch=CHG(a);
+  const g=ch.map(x=>x==null?0:Math.max(x,0)), l=ch.map(x=>x==null?0:Math.max(-x,0));
+  const ag=RMA(g.slice(1),p), al=RMA(l.slice(1),p);
+  return [null,...ag.map((x,i)=>x==null?null:al[i]===0?100:100-100/(1+x/al[i]))]}
+function MACD(a,f,s,g){const ef=EMA(a,f),es=EMA(a,s);
+  const line=ef.map((x,i)=>x==null||es[i]==null?null:x-es[i]);
+  const clean=line.map(x=>x==null?0:x), sig=EMA(clean,g).map((x,i)=>line[i]==null?null:x);
+  return{line,sig,hist:line.map((x,i)=>x==null||sig[i]==null?null:x-sig[i])}}
+function STOCH(k,p,sm,d){const hh=HIGHEST(src(k,x=>x.h),p),ll=LOWEST(src(k,x=>x.l),p);
+  const raw=k.map((c,i)=>hh[i]==null?null:hh[i]===ll[i]?50:(c.c-ll[i])/(hh[i]-ll[i])*100);
+  const kk=SMA(raw.map(x=>x==null?0:x),sm).map((x,i)=>raw[i]==null?null:x);
+  return{k:kk,d:SMA(kk.map(x=>x==null?0:x),d).map((x,i)=>kk[i]==null?null:x)}}
+function BB(a,p,m){const mid=SMA(a,p),sd=STD(a,p);
+  return{mid,up:mid.map((x,i)=>x==null?null:x+m*sd[i]),dn:mid.map((x,i)=>x==null?null:x-m*sd[i]),sd}}
+function KC(k,p,m){const mid=EMA(CLOSE(k),p),a=ATR(k,p);
+  return{mid,up:mid.map((x,i)=>x==null||a[i]==null?null:x+m*a[i]),
+             dn:mid.map((x,i)=>x==null||a[i]==null?null:x-m*a[i])}}
+function ADX(k,p){const pdm=[],ndm=[];
+  for(let i=0;i<k.length;i++){if(!i){pdm.push(0);ndm.push(0);continue}
+    const u=k[i].h-k[i-1].h, d=k[i-1].l-k[i].l;
+    pdm.push(u>d&&u>0?u:0);ndm.push(d>u&&d>0?d:0)}
+  const tr=RMA(TR(k),p), pd=RMA(pdm,p), nd=RMA(ndm,p);
+  const pdi=pd.map((x,i)=>x==null||!tr[i]?null:x/tr[i]*100);
+  const ndi=nd.map((x,i)=>x==null||!tr[i]?null:x/tr[i]*100);
+  const dx=pdi.map((x,i)=>x==null||ndi[i]==null?null:(x+ndi[i])===0?0:Math.abs(x-ndi[i])/(x+ndi[i])*100);
+  return{pdi,ndi,adx:RMA(dx.map(x=>x==null?0:x),p).map((x,i)=>dx[i]==null?null:x)}}
+function CCI(k,p){const tp=HLC3(k),m=SMA(tp,p),o=new Array(k.length).fill(null);
+  for(let i=p-1;i<k.length;i++){let s=0;for(let j=0;j<p;j++)s+=Math.abs(tp[i-j]-m[i]);
+    const md=s/p;o[i]=md?(tp[i]-m[i])/(0.015*md):0}return o}
+function SUPERTREND(k,p,mult){
+  const a=ATR(k,p),hl=HL2(k),up=[],dn=[],dir=[],st=[];
+  for(let i=0;i<k.length;i++){
+    if(a[i]==null){up.push(null);dn.push(null);dir.push(null);st.push(null);continue}
+    let bu=hl[i]+mult*a[i], bd=hl[i]-mult*a[i];
+    const pu=up[i-1], pd=dn[i-1];
+    if(pu!=null&&(bu<pu||k[i-1].c>pu))/*keep*/;else if(pu!=null)bu=pu;
+    if(pd!=null&&(bd>pd||k[i-1].c<pd))/*keep*/;else if(pd!=null)bd=pd;
+    up.push(bu);dn.push(bd);
+    let d=dir[i-1]==null?1:dir[i-1];
+    if(dir[i-1]!=null){ if(d===1&&k[i].c<pd)d=-1; else if(d===-1&&k[i].c>pu)d=1; }
+    dir.push(d);st.push(d===1?bd:bu)}
+  return{dir,st}}
+function PSAR(k,step,max){
+  const s=new Array(k.length).fill(null),dir=new Array(k.length).fill(null);
+  if(k.length<3)return{psar:s,dir};
+  let up=true,af=step,ep=k[0].h,sar=k[0].l;
+  for(let i=1;i<k.length;i++){
+    sar=sar+af*(ep-sar);
+    if(up){ if(k[i].l<sar){up=false;sar=ep;ep=k[i].l;af=step}
+            else{if(k[i].h>ep){ep=k[i].h;af=Math.min(af+step,max)}} }
+    else  { if(k[i].h>sar){up=true;sar=ep;ep=k[i].h;af=step}
+            else{if(k[i].l<ep){ep=k[i].l;af=Math.min(af+step,max)}} }
+    s[i]=sar;dir[i]=up?1:-1}
+  return{psar:s,dir}}
+function AROON(k,p){const u=new Array(k.length).fill(null),d=new Array(k.length).fill(null);
+  for(let i=p;i<k.length;i++){let hi=0,lo=0;
+    for(let j=0;j<=p;j++){if(k[i-j].h>=k[i-hi].h)hi=j;if(k[i-j].l<=k[i-lo].l)lo=j}
+    u[i]=(p-hi)/p*100;d[i]=(p-lo)/p*100}return{up:u,dn:d}}
+function ICHI(k,a,b,c){const hh=p=>HIGHEST(src(k,x=>x.h),p),ll=p=>LOWEST(src(k,x=>x.l),p);
+  const ha=hh(a),la=ll(a),hb=hh(b),lb=ll(b),hc=hh(c),lc=ll(c);
+  const ten=ha.map((x,i)=>x==null?null:(x+la[i])/2), kij=hb.map((x,i)=>x==null?null:(x+lb[i])/2);
+  return{ten,kij,spanA:ten.map((x,i)=>x==null||kij[i]==null?null:(x+kij[i])/2),
+    spanB:hc.map((x,i)=>x==null?null:(x+lc[i])/2)}}
+function OBV(k){let v=0;return k.map((c,i)=>{if(i)v+=c.c>k[i-1].c?c.v:c.c<k[i-1].c?-c.v:0;return v})}
+function MFI(k,p){const tp=HLC3(k),pos=[],neg=[];
+  k.forEach((c,i)=>{if(!i){pos.push(0);neg.push(0);return}
+    const f=tp[i]*c.v;pos.push(tp[i]>tp[i-1]?f:0);neg.push(tp[i]<tp[i-1]?f:0)});
+  const sp=SMA(pos,p),sn=SMA(neg,p);
+  return sp.map((x,i)=>x==null?null:sn[i]===0?100:100-100/(1+x/sn[i]))}
+function CMF(k,p){const mf=k.map(c=>{const r=c.h-c.l;return r?((c.c-c.l)-(c.h-c.c))/r*c.v:0});
+  const sm=SMA(mf,p),sv=SMA(src(k,x=>x.v),p);
+  return sm.map((x,i)=>x==null||!sv[i]?null:x/sv[i])}
+function WILLR(k,p){const hh=HIGHEST(src(k,x=>x.h),p),ll=LOWEST(src(k,x=>x.l),p);
+  return k.map((c,i)=>hh[i]==null?null:hh[i]===ll[i]?-50:(hh[i]-c.c)/(hh[i]-ll[i])*-100)}
+function AO(k){const hl=HL2(k),f=SMA(hl,5),s=SMA(hl,34);
+  return f.map((x,i)=>x==null||s[i]==null?null:x-s[i])}
+function TRIX(a,p){const e1=EMA(a,p),e2=EMA(e1.map(x=>x==null?0:x),p),
+  e3=EMA(e2.map(x=>x==null?0:x),p);
+  return e3.map((x,i)=>!i||e3[i-1]==null||e1[i]==null?null:(x-e3[i-1])/e3[i-1]*100)}
+function VORTEX(k,p){const vp=[],vm=[],tr=TR(k);
+  k.forEach((c,i)=>{if(!i){vp.push(0);vm.push(0);return}
+    vp.push(Math.abs(c.h-k[i-1].l));vm.push(Math.abs(c.l-k[i-1].h))});
+  const sp=SMA(vp,p),sm=SMA(vm,p),st=SMA(tr,p);
+  return{vip:sp.map((x,i)=>x==null||!st[i]?null:x/st[i]),
+         vim:sm.map((x,i)=>x==null||!st[i]?null:x/st[i])}}
+function CHOP(k,p){const tr=TR(k),st=SMA(tr,p).map((x,i)=>x==null?null:x*p);
+  const hh=HIGHEST(src(k,x=>x.h),p),ll=LOWEST(src(k,x=>x.l),p);
+  return k.map((c,i)=>st[i]==null||hh[i]===ll[i]?null:
+    100*Math.log10(st[i]/(hh[i]-ll[i]))/Math.log10(p))}
+function STOCHRSI(a,p,ps,sk,sd){const r=RSI(a,p).map(x=>x==null?0:x);
+  const hh=HIGHEST(r,ps),ll=LOWEST(r,ps);
+  const raw=r.map((x,i)=>hh[i]==null?null:hh[i]===ll[i]?50:(x-ll[i])/(hh[i]-ll[i])*100);
+  const kk=SMA(raw.map(x=>x==null?0:x),sk).map((x,i)=>raw[i]==null?null:x);
+  return{k:kk,d:SMA(kk.map(x=>x==null?0:x),sd).map((x,i)=>kk[i]==null?null:x)}}
+function ROC(a,p){return a.map((x,i)=>i<p?null:(x-a[i-p])/a[i-p]*100)}
+function FISHER(k,p){const hl=HL2(k),hh=HIGHEST(hl,p),ll=LOWEST(hl,p);
+  const f=new Array(k.length).fill(null);let v=0,fi=0;
+  for(let i=0;i<k.length;i++){if(hh[i]==null){continue}
+    const r=hh[i]-ll[i];const x=r?2*((hl[i]-ll[i])/r-0.5):0;
+    v=0.66*x+0.67*v;v=Math.max(-0.999,Math.min(0.999,v));
+    fi=0.5*Math.log((1+v)/(1-v))+0.5*fi;f[i]=fi}
+  return f}
+function UO(k,a,b,c){const bp=[],tr=[];
+  k.forEach((x,i)=>{if(!i){bp.push(0);tr.push(x.h-x.l);return}
+    const tl=Math.min(x.l,k[i-1].c),th=Math.max(x.h,k[i-1].c);
+    bp.push(x.c-tl);tr.push(th-tl)});
+  const s=(p)=>{const sb=SMA(bp,p),st=SMA(tr,p);
+    return sb.map((x,i)=>x==null||!st[i]?null:x/st[i])};
+  const A=s(a),B=s(b),C=s(c);
+  return A.map((x,i)=>x==null||B[i]==null||C[i]==null?null:100*(4*x+2*B[i]+C[i])/7)}
+
+/* ---- published community algorithms, reimplemented from their formulas ---- */
+/* Squeeze Momentum (LazyBear): BB inside KC = squeeze on; momentum is a linear
+   regression of price against the midpoint of its own recent range. */
+function SQUEEZE(k,bbP,bbM,kcP,kcM){
+  const c=CLOSE(k),bb=BB(c,bbP,bbM),kc=KC(k,kcP,kcM);
+  const on=bb.up.map((x,i)=>x==null||kc.up[i]==null?null:(x<kc.up[i]&&bb.dn[i]>kc.dn[i]));
+  const hh=HIGHEST(src(k,x=>x.h),kcP),ll=LOWEST(src(k,x=>x.l),kcP),sm=SMA(c,kcP);
+  const base=c.map((x,i)=>hh[i]==null||sm[i]==null?null:x-(((hh[i]+ll[i])/2+sm[i])/2));
+  return{on,mom:LINREG(base.map(x=>x==null?0:x),kcP).map((x,i)=>base[i]==null?null:x)}}
+/* WaveTrend (LazyBear) */
+function WAVETREND(k,n1,n2){const ap=HLC3(k),esa=EMA(ap,n1);
+  const d=EMA(ap.map((x,i)=>esa[i]==null?0:Math.abs(x-esa[i])),n1);
+  const ci=ap.map((x,i)=>esa[i]==null||!d[i]?null:(x-esa[i])/(0.015*d[i]));
+  const wt1=EMA(ci.map(x=>x==null?0:x),n2).map((x,i)=>ci[i]==null?null:x);
+  return{wt1,wt2:SMA(wt1.map(x=>x==null?0:x),4).map((x,i)=>wt1[i]==null?null:x)}}
+/* UT Bot (QuantNomad): an ATR trailing stop that flips the position */
+function UTBOT(k,key,per){const a=ATR(k,per),c=CLOSE(k);
+  const st=new Array(k.length).fill(null),dir=new Array(k.length).fill(null);
+  let prev=null,pd=1;
+  for(let i=0;i<k.length;i++){
+    if(a[i]==null)continue;
+    const n=key*a[i];
+    let s=prev==null?c[i]-n:
+      (c[i]>prev&&c[i-1]>prev)?Math.max(prev,c[i]-n):
+      (c[i]<prev&&c[i-1]<prev)?Math.min(prev,c[i]+n):
+      (c[i]>prev?c[i]-n:c[i]+n);
+    pd=c[i]>s?1:-1;st[i]=s;dir[i]=pd;prev=s}
+  return{st,dir}}
+/* Williams Vix Fix (ChrisMoody) — a synthetic VIX that spikes at capitulation */
+function VIXFIX(k,p){const c=CLOSE(k),hh=HIGHEST(c,p);
+  return k.map((x,i)=>hh[i]==null?null:(hh[i]-x.l)/hh[i]*100)}
+/* Smart-money building blocks: swing structure, fair value gaps, order blocks */
+function SWINGS(k,w){const hi=[],lo=[];
+  for(let i=w;i<k.length-w;i++){let H=true,L=true;
+    for(let j=i-w;j<=i+w;j++){if(j===i)continue;
+      if(k[j].h>=k[i].h)H=false;if(k[j].l<=k[i].l)L=false}
+    if(H)hi.push({i,p:k[i].h});if(L)lo.push({i,p:k[i].l})}
+  return{hi,lo}}
+function FVG(k,n){const out=[];
+  for(let i=2;i<k.length;i++){
+    if(k[i].l>k[i-2].h)out.push({i,type:'bull',lo:k[i-2].h,hi:k[i].l});
+    if(k[i].h<k[i-2].l)out.push({i,type:'bear',lo:k[i].h,hi:k[i-2].l})}
+  return out.slice(-n)}
+
+function confluenceOf(k,dailyC,bigLong,walls,flow,liq){
+  const c=CLOSE(k), px=c[c.length-1], votes=[];
+  const L=a=>{for(let i=a.length-1;i>=0;i--)if(a[i]!=null)return a[i];return null};
+  const v=(name,dir,note)=>votes.push({name,dir,note});
+  const e50=L(EMA(c,50)),e200=L(EMA(c,200));
+  if(e50!=null&&e200!=null)v('EMA 50/200',e50>e200?1:-1,e50>e200?'golden':'death');
+  if(dailyC&&dailyC.length>60){
+    const dl=L(EMA(dailyC,50));
+    if(dl!=null)v('Daily trend',dailyC[dailyC.length-1]>dl?1:-1,'close vs 50-day EMA')}
+  const st=SUPERTREND(k,10,3); if(L(st.dir)!=null)v('SuperTrend',L(st.dir),'10,3');
+  const ic=ICHI(k,9,26,52);
+  if(L(ic.spanA)!=null&&L(ic.spanB)!=null){
+    const hi=Math.max(L(ic.spanA),L(ic.spanB)),lo=Math.min(L(ic.spanA),L(ic.spanB));
+    v('Ichimoku',px>hi?1:px<lo?-1:0,px>hi?'above cloud':px<lo?'below cloud':'inside cloud')}
+  const ad=ADX(k,14);
+  if(L(ad.adx)!=null)v('ADX + DI',L(ad.adx)<20?0:(L(ad.pdi)>L(ad.ndi)?1:-1),
+    L(ad.adx)<20?'no trend':'ADX '+fmt(L(ad.adx),0));
+  const r=L(RSI(c,14)); if(r!=null)v('RSI 14',r>70?-1:r<30?1:(r>50?1:-1),fmt(r,0));
+  const md=MACD(c,12,26,9);
+  if(L(md.line)!=null&&L(md.sig)!=null)v('MACD',L(md.line)>L(md.sig)?1:-1,'signal cross');
+  const ut=UTBOT(k,1,10); if(L(ut.dir)!=null)v('UT Bot',L(ut.dir),'ATR trail');
+  const wt=WAVETREND(k,10,21);
+  if(L(wt.wt1)!=null)v('WaveTrend',L(wt.wt1)>60?-1:L(wt.wt1)<-60?1:(L(wt.wt1)>L(wt.wt2)?1:-1),fmt(L(wt.wt1),0));
+  const sq=SQUEEZE(k,20,2,20,1.5);
+  if(L(sq.mom)!=null)v('Squeeze momentum',L(sq.mom)>0?1:-1,L(sq.on)?'coiled':'released');
+  const sw=SWINGS(k,5);
+  const lastH=sw.hi[sw.hi.length-1],lastL=sw.lo[sw.lo.length-1];
+  if(lastH&&lastL)v('Market structure',px>lastH.p?1:px<lastL.p?-1:0,
+    px>lastH.p?'broke up':px<lastL.p?'broke down':'inside range');
+  if(bigLong!=null)v('Big accounts',bigLong>0.55?1:bigLong<0.45?-1:0,fmt(bigLong*100,0)+'% long');
+  if(walls)v('Whale walls',walls.bid>walls.ask*1.3?1:walls.ask>walls.bid*1.3?-1:0,
+    musd(walls.bid)+' bids vs '+musd(walls.ask)+' asks');
+  if(flow&&flow.sumTot)v('Money-flow delta',flow.sumDelta>0?1:-1,
+    fmt(((flow.sumTot+flow.sumDelta)/2)/flow.sumTot*100,0)+'% buying');
+  if(liq&&liq.sellTot+liq.buyTot>0){
+    const above=liq.sellTot/(liq.sellTot+liq.buyTot);
+    v('Stop liquidity',above>0.58?1:above<0.42?-1:0,fmt(above*100,0)+'% of the pool sits above')}
+  const up=votes.filter(x=>x.dir>0).length, dn=votes.filter(x=>x.dir<0).length;
+  return{votes,up,dn,neutral:votes.length-up-dn,
+    dir:up>dn?'LONG':dn>up?'SHORT':'NONE',
+    share:votes.length?Math.max(up,dn)/votes.length:0};
+}
+/* ===== OCC kits — shared core =====
+   Everything above this line (indicator maths and confluenceOf) is copied unchanged from OCC_Toolkit_Power_v4.html by
+   kits_src/build.py, so the three kits read the same VIP indicator stack as the main kit's 🧭 Summary tab.
+   Public Binance market data only: no account, no keys, no orders. */
+const fmt=(x,d)=>x==null||isNaN(x)?'–':(+x).toFixed(d==null?2:d);
+const musd=x=>'$'+fmt(x/1e6,1)+'M';
+const $=id=>document.getElementById(id);
+const price=p=>p==null||isNaN(p)||!isFinite(p)?'–':p>=1000?(+p).toFixed(2):p>=1?(+p).toFixed(3):(+p).toPrecision(5);
+const money=x=>x==null||isNaN(x)?'–':'$'+(Math.abs(x)>=1000?Math.round(x).toLocaleString('en-US'):(+x).toFixed(2));
+const pct=(x,d)=>x==null||isNaN(x)?'–':fmt(x*100,d==null?2:d)+'%';
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const LAST=a=>{for(let i=a.length-1;i>=0;i--)if(a[i]!=null)return a[i];return null};
+const lsGet=(k,d)=>{try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}};
+const lsSet=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+const ago=t=>{const m=(Date.now()-t)/60e3;return m<90?Math.round(m)+' min ago':m<48*60?Math.round(m/60)+' h ago':Math.round(m/1440)+' d ago'};
+
+/* ---- coins: this page's own list if you saved one, else the main kit's ★ My list (same browser and address), else majors ---- */
+const DEFAULT_COINS=['BTC','ETH','BNB','SOL','XRP','DOGE','ADA','LINK','AVAX','LTC'];
+const baseOf=s=>String(s||'').toUpperCase().trim().replace(/USD_PERP$|USDT$|USDC$/,'').replace(/[^A-Z0-9]/g,'');
+function kitCoins(){
+  const own=lsGet('occ_kits_coins',null);
+  if(Array.isArray(own)&&own.length)return{list:own,src:'your saved list for the kits'};
+  try{
+    for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);
+      if(k&&k.indexOf('occ_v4_picks')===0){const p=lsGet(k,{})||{};
+        const L=[...new Set([].concat(Array.isArray(p.basket)?p.basket:[],Array.isArray(p.radar)?p.radar:[]).map(baseOf).filter(Boolean))];
+        if(L.length)return{list:L,src:'★ My list from the main kit'};}}
+  }catch(e){}
+  return{list:DEFAULT_COINS.slice(),src:'default majors (no ★ list found in this browser)'};
+}
+
+/* ---- candles: closed candles only, the same rule as the main kit ---- */
+const KLINE_URLS={
+  spot:['https://api.binance.com/api/v3/klines','https://data-api.binance.vision/api/v3/klines'],
+  fut:['https://fapi.binance.com/fapi/v1/klines'],
+  coinm:['https://dapi.binance.com/dapi/v1/klines']};
+async function jget(url){const r=await fetch(url);if(!r.ok)throw new Error(r.status===400?'not listed on this market':'HTTP '+r.status);return r.json()}
+async function klines(venue,sym,tf,limit){
+  let err;
+  for(const u of KLINE_URLS[venue]){
+    try{const raw=await jget(u+'?symbol='+sym+'&interval='+tf+'&limit='+limit);
+      if(!Array.isArray(raw)||!raw.length)throw new Error('no candles');
+      const all=raw.map(r=>({t:r[0],o:+r[1],h:+r[2],l:+r[3],c:+r[4],v:+r[5]}));
+      return{k:all.slice(0,-1),px:all[all.length-1].c};
+    }catch(e){err=e}}
+  throw err||new Error('no data');
+}
+
+/* ---- the bots' votes (main kit, last 24 h) and TradingView alerts (occ_server.py /tv-signals) ---- */
+function botVotes(base){
+  const cut=Date.now()-24*3600e3,L={},S={};
+  (lsGet('occ_bot_votes',[])||[]).forEach(v=>{if(!v||v.at<=cut||baseOf(v.sym)!==base)return;(v.dir==='LONG'?L:S)[v.id]=v.b||v.id});
+  return{L:Object.values(L),S:Object.values(S)};
+}
+let TVLAST={};
+async function loadTV(){
+  if(!/^http/.test(location.protocol))return;
+  try{let list=await fetch('/tv-signals',{cache:'no-store'}).then(r=>r.ok?r.json():[]);
+    if(list&&!Array.isArray(list))list=[list];
+    const out={};
+    (list||[]).forEach(x=>{const text=typeof x==='string'?x:(x&&x.text)||'',t=+(x&&x.t)||0;if(!text)return;
+      let sym='',dir=0;
+      try{const m=JSON.parse(text);if(m&&m.sym){sym=m.sym;dir=/long|buy/i.test(m.pos||m.side||'')?1:/short|sell/i.test(m.pos||m.side||'')?-1:0}}catch(e){}
+      if(!sym){const c=text.replace(/\b[A-Z]{2,12}:(?=[A-Z])/g,' ');
+        dir=/\b(LONG|BUY)\b/i.test(c)?1:/\b(SHORT|SELL)\b/i.test(c)?-1:0;
+        sym=(c.match(/\b([A-Z0-9]{2,15})(USDT|USDC|USD|PERP)\b/)||[])[1]||'';}
+      const b=baseOf(sym);if(!b||!dir)return;
+      if(!out[b]||t>out[b].t)out[b]={dir,t,text:text.slice(0,120)};});
+    TVLAST=out;
+  }catch(e){}
+}
+
+/* ---- one coin: the Summary tab's reading (1h and 4h stack, 65% / 75% rule), plus the levels a plan needs ---- */
+async function readCoin(venue,sym){
+  let dC=null;
+  try{const d=await klines(venue,sym,'1d',120);dC=d.k.map(x=>x.c)}catch(e){}
+  const one=async tf=>{const r=await klines(venue,sym,tf,300);if(r.k.length<210)return null;
+    return{k:r.k,px:r.px,votes:confluenceOf(r.k,dC,null,null,null,null).votes||[]}};
+  const h1=await one('1h');
+  if(!h1)throw new Error('not enough price history');
+  let h4=null;try{h4=await one('4h')}catch(e){}
+  const base=baseOf(sym);
+  const cnt=x=>{if(!x)return null;const up=x.votes.filter(v=>v.dir>0).length,dn=x.votes.filter(v=>v.dir<0).length;
+    return{up,dn,n:up+dn,share:up+dn?Math.max(up,dn)/(up+dn):0,dir:up>dn?1:dn>up?-1:0}};
+  const a=cnt(h1),b=cnt(h4),W=d=>d>0?'LONG':'SHORT',bots=botVotes(base);
+  let verdict='WAIT',strong=false,why;
+  if(a.n<6)why='Not enough indicator readings yet.';
+  else if(a.share>=0.65&&b&&b.dir===-a.dir)why='1h points '+W(a.dir)+' ('+Math.max(a.up,a.dn)+' of '+a.n+') but 4h points '+W(b.dir)+'. The two disagree, so wait.';
+  else if(a.share>=0.65){verdict=W(a.dir);const against=a.dir>0?bots.S:bots.L;
+    strong=a.share>=0.75&&!!b&&b.dir===a.dir&&b.share>=0.65&&!against.length;
+    why=Math.max(a.up,a.dn)+' of '+a.n+' indicators on 1h point '+verdict+(b?(b.dir===a.dir?', and 4h agrees ('+Math.max(b.up,b.dn)+' of '+b.n+')':', 4h is split'):'')+'.'+
+      (against.length?' Careful: '+against.length+' bot'+(against.length>1?'s':'')+' voted the other way.':'');}
+  else why='Indicators are mixed on 1h ('+a.up+' up, '+a.dn+' down). No clear side.';
+  const k=h1.k,px=h1.px,atr=LAST(ATR(k,14))||px*0.01,sw=SWINGS(k,5);
+  const dv=h1.votes.find(v=>v.name==='Daily trend'),ad1=ADX(k,14),ad4=h4?ADX(h4.k,14):null,w48=k.slice(-48);
+  return{sym,base,px,h1,h4,a,b,bots,verdict,strong,why,atr,atrPct:atr/px,
+    lastH:sw.hi[sw.hi.length-1]||null,lastL:sw.lo[sw.lo.length-1]||null,
+    daily:dv?dv.dir:0,adx1:LAST(ad1.adx),adx4:ad4?LAST(ad4.adx):null,chop:LAST(CHOP(k,14)),
+    lo48:Math.min(...w48.map(x=>x.l)),hi48:Math.max(...w48.map(x=>x.h))};
+}
+/* entry at the last price; stop beyond the last 1h swing with half an ATR of room, never closer than 1.5 ATR or further than 4 ATR */
+function planOf(x,dir){
+  const px=x.px,atr=x.atr;let d=1.5*atr;
+  if(dir>0&&x.lastL&&x.lastL.p<px)d=Math.max(d,px-(x.lastL.p-0.5*atr));
+  if(dir<0&&x.lastH&&x.lastH.p>px)d=Math.max(d,(x.lastH.p+0.5*atr)-px);
+  d=Math.min(d,4*atr);
+  return{dir,entry:px,stop:px-dir*d,s:d/px,t1:px+dir*d,t2:px+dir*2*d,t3:px+dir*3*d};
+}
+
+/* ---- page runner: every kit page declares KIT={key,settings:[...],boards:[...]} ---- */
+const ST={res:{},busy:false,at:0,done:0,total:0,f:{},open:{},note:''};
+const CFG={};
+function cfgLoad(){const saved=lsGet('occ_kit_cfg_'+KIT.key,{})||{};
+  KIT.settings.forEach(s=>{CFG[s.id]=saved[s.id]!=null?saved[s.id]:s.def})}
+async function runAll(){
+  if(ST.busy)return;ST.busy=true;ST.done=0;ST.note='';paint();
+  try{
+    await loadTV();
+    const plan=[];
+    for(const B of KIT.boards){let coins=[];try{coins=await B.coins()}catch(e){ST.note=B.title+': '+(e.message||e)}
+      B._coins=coins;coins.forEach(c=>plan.push([B,c]))}
+    ST.total=plan.length;paint();
+    for(const [B,c] of plan){const key=B.id+'|'+c;
+      try{ST.res[key]=await B.read(c)}catch(e){ST.res[key]={err:(e&&e.message)||'no data'}}
+      ST.done++;paint();}
+    ST.at=Date.now();
+  }finally{ST.busy=false;paint()}
+}
+const pill=(t,c)=>`<span class="pill" style="border-color:${c};color:${c}">${t}</span>`;
+const bar=c=>!c?'<span class="dim">–</span>':`<span class="pos">▲ ${c.up}</span> <span class="neg">▼ ${c.dn}</span>`;
+function sideCell(x){
+  const tv=TVLAST[x.base],fresh=tv&&Date.now()-tv.t<24*3600e3;
+  const bots=x.bots.L.length||x.bots.S.length?`<span class="pos" title="${esc(x.bots.L.join(', '))}">▲ ${x.bots.L.length}</span> <span class="neg" title="${esc(x.bots.S.join(', '))}">▼ ${x.bots.S.length}</span>`:'<span class="dim">no bot votes</span>';
+  return bots+(tv?`<div class="${fresh?(tv.dir>0?'pos':'neg'):'dim'}" style="font-size:11px" title="${esc(tv.text)}">TV ${tv.dir>0?'LONG':'SHORT'} · ${ago(tv.t)}</div>`:'');
+}
+function detailVotes(x){
+  const list=(t,r)=>!r?'':`<div style="min-width:230px"><b>${t}</b>${r.votes.map(v=>`<div class="vrow"><span>${esc(v.name)}</span><span class="${v.dir>0?'pos':v.dir<0?'neg':'dim'}">${v.dir>0?'▲ long':v.dir<0?'▼ short':'– neutral'}${v.note?' <span class="dim">('+esc(v.note)+')</span>':''}</span></div>`).join('')}</div>`;
+  const tv=TVLAST[x.base];
+  return `<div style="display:flex;gap:24px;flex-wrap:wrap">${list('1h indicators',x.h1)}${list('4h indicators',x.h4)}
+    <div style="min-width:200px"><b>Bots that voted in 24 h</b>${x.bots.L.length?'<div class="pos">LONG: '+esc(x.bots.L.join(', '))+'</div>':''}${x.bots.S.length?'<div class="neg">SHORT: '+esc(x.bots.S.join(', '))+'</div>':''}${x.bots.L.length||x.bots.S.length?'':'<div class="dim">none</div>'}
+    <b style="display:block;margin-top:8px">Last TradingView alert</b><div class="dim">${tv?esc(tv.text)+' · '+ago(tv.t):'none received for this coin'}</div></div></div>`;
+}
+function boardHtml(B){
+  const coins=B._coins||[],F=ST.f[B.id]||'all';
+  const all=coins.map(c=>{const r=ST.res[B.id+'|'+c];return !r?{wait:true,label:c}:r.err?{err:r.err,label:c}:Object.assign({label:c},B.shape(r))});
+  const n={};all.forEach(x=>{if(x.tag){n[x.tag]=(n[x.tag]||0)+1;if(x.strong)n.strong=(n.strong||0)+1}});
+  const show=all.filter(x=>F==='all'||(F==='strong'?x.strong:x.tag===F));
+  const rk=x=>x.tag?B.tags.findIndex(t=>t[0]===x.tag)-(x.strong?0.5:0):x.wait?90:99;
+  show.sort((p,q)=>rk(p)-rk(q)||((q.x&&q.x.a.share)||0)-((p.x&&p.x.a.share)||0));
+  const fb=(k,l,c)=>`<button data-f="${B.id}:${k}" class="${F===k?'on':''}">${l} · ${c||0}</button>`;
+  const nc=B.cols.length+2;
+  const rows=show.map(x=>{const nm=`<td><b>${esc(baseOf(x.label))}</b>${x.x?`<div class="dim mono">${price(x.x.px)}</div>`:''}</td>`;
+    if(x.wait)return `<tr>${nm}<td colspan="${nc-1}" class="dim">${ST.busy?'reading…':'not read yet'}</td></tr>`;
+    if(x.err)return `<tr>${nm}<td colspan="${nc-1}" class="dim">no reading — ${esc(x.err)}</td></tr>`;
+    const key=B.id+'|'+x.label,op=ST.open[key];
+    return `<tr>${nm}${x.cells.map(c=>`<td>${c}</td>`).join('')}<td><button data-open="${esc(key)}" class="sm">${op?'hide':'details'}</button></td></tr>`+
+      (op?`<tr><td></td><td colspan="${nc-1}" style="font-size:12px">${x.detail||''}${detailVotes(x.x)}</td></tr>`:'');}).join('');
+  return `<div class="card"><h3>${B.title}</h3><div class="sub">${B.sub}</div>
+    <div class="filters">${fb('all','All',all.length)}${B.strong?fb('strong','★ Strong only',n.strong):''}${B.tags.map(t=>fb(t[0],t[1],n[t[0]])).join('')}</div>
+    <div class="wrap"><table><thead><tr><th>Coin</th>${B.cols.map(c=>`<th>${c}</th>`).join('')}<th></th></tr></thead>
+    <tbody>${rows||`<tr><td colspan="${nc}" class="dim">${coins.length?'No coin matches this filter right now.':'No coins to read on this market.'}</td></tr>`}</tbody></table></div></div>`;
+}
+function paint(){
+  const st=ST.busy?`reading ${ST.done} / ${ST.total}…`:ST.at?'updated '+new Date(ST.at).toLocaleTimeString()+' · re-read every 15 min':'not read yet';
+  $('status').textContent=st;$('refresh').disabled=ST.busy;
+  $('boards').innerHTML=(ST.note?`<div class="banner warn">${esc(ST.note)}</div>`:'')+KIT.boards.map(boardHtml).join('');
+}
+function boot(){
+  cfgLoad();
+  $('settings').innerHTML=KIT.settings.map(s=>`<div><label title="${esc(s.tip||'')}">${s.label}</label>`+
+    (s.opts?`<select data-cfg="${s.id}">${s.opts.map(o=>`<option value="${o}"${String(CFG[s.id])===String(o)?' selected':''}>${o}${s.unit||''}</option>`).join('')}</select>`
+           :`<input type="number" data-cfg="${s.id}" value="${CFG[s.id]}" min="${s.min==null?0:s.min}" step="${s.step||'any'}">`)+'</div>').join('');
+  const kc=kitCoins();$('coins').value=kc.list.join(', ');$('coinsrc').textContent='Coins: '+kc.src;
+  document.addEventListener('change',e=>{const id=e.target.dataset&&e.target.dataset.cfg;if(!id)return;
+    const v=parseFloat(e.target.value);if(!isFinite(v))return;CFG[id]=v;lsSet('occ_kit_cfg_'+KIT.key,CFG);paint()});
+  document.addEventListener('click',e=>{const t=e.target.closest&&e.target.closest('button');if(!t)return;const d=t.dataset;
+    if(d.f){const i=d.f.indexOf(':');ST.f[d.f.slice(0,i)]=d.f.slice(i+1);paint()}
+    else if(d.open){ST.open[d.open]=!ST.open[d.open];paint()}
+    else if(d.copy){const done=()=>{t.textContent='copied ✓';setTimeout(paint,1200)};
+      try{navigator.clipboard.writeText(d.copy).then(done,()=>prompt('Copy these settings:',d.copy))}catch(err){prompt('Copy these settings:',d.copy)}}
+    else if(t.id==='refresh')runAll();
+    else if(t.id==='coinsave'){const L=[...new Set($('coins').value.split(/[\s,;]+/).map(baseOf).filter(Boolean))];
+      if(L.length)lsSet('occ_kits_coins',L);else{try{localStorage.removeItem('occ_kits_coins')}catch(err){}}
+      const k2=kitCoins();$('coins').value=k2.list.join(', ');$('coinsrc').textContent='Coins: '+k2.src;ST.res={};runAll()}
+    else if(t.id==='coinreset'){try{localStorage.removeItem('occ_kits_coins')}catch(err){}
+      const k2=kitCoins();$('coins').value=k2.list.join(', ');$('coinsrc').textContent='Coins: '+k2.src;ST.res={};runAll()}});
+  paint();runAll();
+  setInterval(()=>{if(!ST.busy&&Date.now()-ST.at>15*60e3)runAll()},60e3);
+}
+
+/* ===== Futures kit: USDT-margined perpetuals, long and short, leverage-aware =====
+   Signal: the Summary rule on Binance futures candles. Risk: the stop decides the size (risk $ / stop %), leverage only
+   decides how much margin that size ties up — and where liquidation sits. Liquidation is estimated for an isolated
+   position: entry x (1 - 1/leverage + maintenance margin) for a long, mirrored for a short. */
+let FUND={};
+const liqUsdt=(entry,dir,lev,mmr)=>entry*(1-dir*(1/lev-mmr));
+const KIT={key:'futures',
+  settings:[
+    {id:'bal',label:'Futures balance $',def:10000,min:1,step:100},
+    {id:'risk',label:'Risk per trade %',def:1,min:0.05,step:0.25,tip:'what a full stop-out may cost, as a share of the balance'},
+    {id:'lev',label:'Leverage',def:5,opts:[1,2,3,5,10,15,20,25,50,75,100,125],unit:'x'},
+    {id:'mmr',label:'Maint. margin %',def:0.5,min:0.1,step:0.1,tip:'Binance tier-1 maintenance margin is about 0.4–0.5% on majors and higher on small coins and large positions. Check the coin\'s own table.'}],
+  boards:[{id:'fut',title:'⚡ Futures signals — USDT-M perpetuals, long and short',strong:true,
+    sub:'Binance futures candles, closed bars only. <b class="pos">LONG</b> / <b class="neg">SHORT</b>: most indicators on 1h agree and 4h does not disagree. <b>WAIT</b>: mixed. The stop sets the size; leverage only sets the margin and the liquidation price. <b>Max lev</b> is the highest leverage that keeps liquidation at least twice as far away as the stop. Liquidation is an estimate for an isolated position.',
+    tags:[['LONG','Long'],['SHORT','Short'],['WAIT','Wait']],
+    cols:['Signal','1h','4h','Bots · TV','Plan','Size at your leverage','Liquidation','Funding','In plain words'],
+    coins:async()=>{try{const a=await jget('https://fapi.binance.com/fapi/v1/premiumIndex');FUND={};a.forEach(r=>FUND[r.symbol]=+r.lastFundingRate)}catch(e){}
+      return kitCoins().list.map(b=>b+'USDT')},
+    read:sym=>readCoin('fut',sym),
+    shape(x){
+      const tag=x.verdict,dir=tag==='LONG'?1:tag==='SHORT'?-1:0,col=dir>0?'var(--long)':dir<0?'var(--short)':'var(--dim)';
+      const fr=FUND[x.sym],lev=CFG.lev,mmr=CFG.mmr/100;
+      const fcell=d=>fr==null||isNaN(fr)?'<span class="dim">–</span>':`${fmt(fr*100,4)}%`+(d?`<div class="${fr*d>0?(Math.abs(fr)>=0.0005?'neg':'dim'):'pos'}" style="font-size:11px">${fr*d>0?'you pay':'you receive'}${fr*d>0&&Math.abs(fr)>=0.0005?' — crowded side':''}</div>`:'');
+      if(!dir)return{x,tag,cells:[pill('WAIT',col),bar(x.a),bar(x.b),sideCell(x),'<span class="dim">–</span>','<span class="dim">–</span>','<span class="dim">–</span>',fcell(0),esc(x.why)],
+        detail:`<div class="dim" style="margin-bottom:8px">1h ATR ${pct(x.atrPct)} · ADX 1h ${fmt(x.adx1,0)}</div>`};
+      const p=planOf(x,dir),riskD=CFG.bal*CFG.risk/100;
+      let notional=riskD/p.s,capped=false;if(notional/lev>CFG.bal){notional=CFG.bal*lev;capped=true}
+      const margin=notional/lev,liq=liqUsdt(p.entry,dir,lev,mmr),liqD=1/lev-mmr,maxLev=Math.max(1,Math.min(125,Math.floor(1/(2*p.s+mmr))));
+      const danger=liqD<=p.s,tight=!danger&&liqD<2*p.s,fees=notional*0.0005*2;
+      const liqCell=`<b class="${danger?'neg':tight?'warnc':''}">${liqD<=0?'at entry':price(liq)}</b><br><span class="dim">${pct(Math.max(liqD,0))} away · stop ${pct(p.s)}</span><br>`+
+        (danger?'<span class="neg">liquidated BEFORE the stop — lower the leverage</span>':tight?'<span class="warnc">too close to the stop</span>':'<span class="pos">clear of the stop</span>')+
+        `<br><span class="dim">max lev</span> <b>${maxLev}x</b>`;
+      const why=x.why+(danger?' At '+lev+'x the position is liquidated before the stop is reached.':'')+(fr!=null&&fr*dir>=0.0005?' Funding is expensive on this side.':'');
+      return{x,tag,strong:x.strong,
+        cells:[pill(tag,col)+(x.strong?'<div class="strong">★ STRONG</div>':''),bar(x.a),bar(x.b),sideCell(x),
+          `${dir>0?'long':'short'} near <b>${price(p.entry)}</b><br>stop <span class="neg">${price(p.stop)}</span> (${pct(p.s)})<br>targets <span class="pos">${price(p.t1)}</span> · <span class="pos">${price(p.t2)}</span> · <span class="pos">${price(p.t3)}</span>`,
+          `<b>${money(notional)}</b> position<br><span class="dim">margin ${money(margin)} at ${lev}x</span><br><span class="dim">${capped?'capped by balance — a stop costs '+money(notional*p.s):'a stop costs '+money(riskD)}</span>`,
+          liqCell,fcell(dir),esc(why)],
+        detail:`<div class="dim" style="margin-bottom:8px">1h ATR ${pct(x.atrPct)} · ADX 1h ${fmt(x.adx1,0)} · qty ${fmt(notional/p.entry,notional/p.entry<10?4:1)} ${esc(x.base)} · taker fees in and out about ${money(fees)} · reward at target 2 about ${money(notional*p.s*2)}</div>`};
+    }}]};
+
+boot();
+</script></body></html>

@@ -690,53 +690,40 @@ function mPct(s){ return s.r * (s.R / s.entry * 100) * s.lev; }
 <script>
 /* ===== 💵 ETF flows panel for the kits =====
    The ETF code between the markers is copied unchanged from the main kit's 💵 ETF flows tab by kits_src/build.py.
-   It shares the main kit's SoSoValue key and 3-hour cache (same browser and address), so a key saved in either place works in both. */
+   It reads the same /etf-flows data from the OCC server. */
 (function(){
   let mode='etf';
   function render(){ let d=document.getElementById('occetf');
     if(!d){ d=document.createElement('div'); d.id='occetf'; const b=document.getElementById('boards'); b.parentNode.insertBefore(d,b); }
     d.innerHTML='<div class="card etfcard">'+etfView()+'</div>'; }
   /* ---- from OCC_Toolkit_Power_v4.html ---- */
-/* ===== 💵 ETF flows tab — US spot BTC / ETH ETF daily net flows from SoSoValue (your own free key, kept in this browser only) =====
-   API: https://openapi.sosovalue.com/openapi/v1 · header x-soso-api-key · 20 requests/min, so fund histories are read 3 s apart
-   and the whole result is cached here for 3 hours (ETF flows only change once a day, after the US close). */
-const ETF={busy:false,err:'',asset:localStorage.getItem('occ_etf_asset')||'BTC',prog:'',data:{}};
-try{ETF.data=JSON.parse(localStorage.getItem('occ_etf_cache')||'{}')||{}}catch(e){ETF.data={}}
-const etfKey=()=>localStorage.getItem('occ_etf_key')||'';
+/* ===== 💵 ETF flows tab — US spot BTC / ETH ETF daily net flows, no key: the OCC server (occ_server.py, GET /etf-flows) reads the
+   issuers' own fund pages every 2 h and works out each day's flow as change in shares outstanding x NAV. Covered: IBIT, BITB, ETHA, ETHW
+   (the other issuers block scripts). History starts the day the server first ran and only grows while it runs. */
+const ETF={busy:false,err:'',asset:localStorage.getItem('occ_etf_asset')||'BTC',prog:'',data:{},raw:null};
 const etfMin=()=>Math.max(0,+(localStorage.getItem('occ_etf_min')||10));
-async function etfGet(path){
-  const r=await fetch('https://openapi.sosovalue.com/openapi/v1'+path,{headers:{'x-soso-api-key':etfKey()}});
-  let j=null;try{j=await r.json()}catch(e){}
-  if(r.status===429){const w=(j&&j.details&&j.details.retry_after)||30;await new Promise(f=>setTimeout(f,w*1000+500));return etfGet(path)}
-  if(!r.ok||(j&&j.code&&j.code!==0&&j.code!==200&&!Array.isArray(j)&&!Array.isArray(j.data)))throw new Error((j&&j.message)||('HTTP '+r.status));
-  return Array.isArray(j)?j:(j&&j.data!=null?j.data:j);
-}
 async function etfLoad(force){
-  const a=ETF.asset,c=ETF.data[a];
-  if(ETF.busy||!etfKey())return;
-  if(!force&&c&&Date.now()-c.at<3*3600e3)return;
-  ETF.busy=true;ETF.err='';ETF.prog='reading totals…';if(mode==='etf')render();
+  if(ETF.busy)return;
+  if(!force&&ETF.raw&&Date.now()-ETF.at<10*60e3)return;
+  ETF.busy=true;ETF.err='';ETF.prog='reading the OCC server…';if(mode==='etf')render();
   try{
-    const sum=await etfGet('/etfs/summary-history?symbol='+a+'&country_code=US&limit=300');
-    const list=await etfGet('/etfs?symbol='+a+'&country_code=US');
-    const funds=[];
-    for(let i=0;i<list.length;i++){
-      ETF.prog='reading '+list[i].ticker+' ('+(i+1)+' / '+list.length+')…';if(mode==='etf')render();
-      await new Promise(f=>setTimeout(f,3100));
-      let h=[];try{h=await etfGet('/etfs/'+encodeURIComponent(list[i].ticker)+'/history')}catch(e){}
-      funds.push({ticker:list[i].ticker,name:list[i].name,exchange:list[i].exchange,h:(h||[]).filter(r=>r&&r.net_inflow!=null).map(r=>({d:r.date,f:+r.net_inflow,na:+r.net_assets,sh:+r.currency_share,pd:+r.prem_dsc}))});
+    const r=await fetch('/etf-flows',{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);
+    const j=await r.json();ETF.raw=j;ETF.at=Date.now();
+    for(const A of ['BTC','ETH']){
+      const funds=j.funds.filter(f=>f.asset===A),by={};
+      for(const f of funds)for(const x of f.h){(by[x.d]=by[x.d]||{d:x.d,f:0,na:0}).f+=x.f}
+      let cum=0;const sum=Object.values(by).sort((x,y)=>x.d<y.d?-1:1).map(x=>(cum+=x.f,{...x,cum}));
+      const tot=funds.reduce((t,f)=>t+(f.na||0),0);for(const x of sum)x.na=tot;
+      ETF.data[A]={at:j.at,sum,funds:funds.map(f=>({ticker:f.ticker,name:f.name,url:f.url,first:f.first,status:f.status,
+        h:f.h.map(x=>({d:x.d,from:x.from,f:x.f,na:x.na,sh:tot?x.na/tot:null}))}))};
     }
-    ETF.data[a]={at:Date.now(),sum:(sum||[]).map(r=>({d:r.date,f:+r.total_net_inflow,na:+r.total_net_assets,cum:+r.cum_net_inflow,vt:+r.total_value_traded})),funds};
-    try{localStorage.setItem('occ_etf_cache',JSON.stringify(ETF.data))}catch(e){}
   }catch(e){ETF.err=e.message||String(e)}
   ETF.busy=false;ETF.prog='';if(mode==='etf')render();
 }
 function etfStart(){etfLoad(false)}
 document.addEventListener('click',e=>{const t=e.target.closest&&e.target.closest('[data-etf]');if(!t)return;const v=t.dataset.etf;
-  if(v==='save'){const k=(document.getElementById('etf_key')||{}).value||'';if(k.trim()){localStorage.setItem('occ_etf_key',k.trim());etfLoad(true)}}
-  else if(v==='forget'){localStorage.removeItem('occ_etf_key');render()}
-  else if(v==='re')etfLoad(true);
-  else if(v==='BTC'||v==='ETH'){ETF.asset=v;localStorage.setItem('occ_etf_asset',v);render();etfLoad(false)}});
+  if(v==='re')etfLoad(true);
+  else if(v==='BTC'||v==='ETH'){ETF.asset=v;localStorage.setItem('occ_etf_asset',v);render()}});
 document.addEventListener('change',e=>{if(e.target&&e.target.id==='etf_min'){localStorage.setItem('occ_etf_min',String(Math.max(0,+e.target.value||0)));render()}});
 function etfView(){
   const e=x=>String(x==null?'':x).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -744,16 +731,16 @@ function etfView(){
   const A=x=>x==null||!isFinite(x)?'–':'$'+(x>=1e9?(x/1e9).toFixed(2)+'B':(x/1e6).toFixed(0)+'M');
   const cls=x=>x>0?'pos':x<0?'neg':'';
   const head=`<h2>💵 ETF flows — where the money in the spot ${ETF.asset} ETFs is moving</h2>`;
-  if(!etfKey())return head+`<div class="banner">Daily net inflows and outflows of every US spot Bitcoin and Ether ETF (IBIT, FBTC, GBTC, ETHA…), from SoSoValue. It needs your own SoSoValue API key:
-    sign in at <a href="https://sosovalue.com/developer/dashboard" target="_blank" rel="noopener">sosovalue.com/developer/dashboard</a>, click <b>Apply your Key</b>, and paste the key here once it is approved. The key is kept in this browser only and is sent only to SoSoValue.</div>
-    <div style="display:flex;gap:8px;margin-top:10px"><input id="etf_key" type="password" placeholder="SoSoValue API key" style="width:340px" autocomplete="off"><button class="primary" data-etf="save">Save key</button></div>`;
+  const lk=(u,l)=>`<a href="${u}" target="_blank" rel="noopener"><button class="primary">${l} ↗</button></a>`;
+  const far=`<div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0"><b style="align-self:center">All funds on Farside:</b>${lk('https://farside.co.uk/btc/','₿ Bitcoin ETF flows')}${lk('https://farside.co.uk/eth/','Ξ Ether ETF flows')}</div>`;
+  if(ETF.err&&!ETF.raw)return head+`<div class="banner">This tab reads ETF flows from your OCC server, which isn't reachable here (${e(ETF.err)}). Open the toolkit with a Desktop shortcut (OCC Toolkit or OCC ETF Flows) so the server runs.</div>`+far;
   const D=ETF.data[ETF.asset],min=etfMin()*1e6;
   const btn=(v,l)=>`<button data-etf="${v}" class="${ETF.asset===v?'on primary':''}">${l}</button>`;
-  const st=ETF.busy?ETF.prog:ETF.err?'could not read: '+ETF.err:D?'updated '+new Date(D.at).toLocaleString()+' · re-read after 3 h':'';
+  const st=ETF.busy?ETF.prog:ETF.err?'could not read: '+ETF.err:D?'updated '+new Date(D.at).toLocaleString()+' · the server re-reads the fund pages every 2 h':'';
   let out=head+`<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0 12px">${btn('BTC','₿ Bitcoin ETFs')}${btn('ETH','Ξ Ether ETFs')}<button data-etf="re"${ETF.busy?' disabled':''}>Refresh now</button>
     <label style="font-size:12px;opacity:.8;margin-left:8px">Flag funds moving ≥ $<input id="etf_min" type="number" min="0" step="1" value="${etfMin()}" style="width:64px">M a day</label>
-    <span style="opacity:.7;font-size:12px">${e(st)}</span><button data-etf="forget" style="margin-left:auto;font-size:11px">Forget key</button></div>`;
-  if(!D||!D.sum||!D.sum.length)return out+`<div class="banner">${ETF.busy?'Reading SoSoValue… the fund-by-fund part takes about a minute (their limit is 20 requests a minute).':ETF.err?'Nothing read yet. If the key was just applied for, it may still be pending approval on the SoSoValue dashboard.':'Nothing read yet.'}</div>`;
+    <span style="opacity:.7;font-size:12px">${e(st)}</span></div>`;
+  if(!D||!D.sum||!D.sum.length)return out+`<div class="banner">${ETF.busy?'Reading…':'No flow yet. The server has to see each fund on two different days before it can work out a flow, so the first numbers appear after the next US trading day. Funds read so far: '+e(((D&&D.funds)||[]).map(f=>f.ticker+(f.status&&f.status.ok?' ✓ ('+f.status.d+')':f.status?' ✗ '+f.status.err:' (waiting)')).join(' · '))+'.'}</div>`+far;
   const S=D.sum.slice().sort((a,b)=>a.d<b.d?1:-1),last=S[0];
   const sumN=n=>S.slice(0,n).reduce((t,r)=>t+r.f,0);
   let streak=0;const sg=Math.sign(last.f);for(const r of S){if(Math.sign(r.f)===sg&&sg!==0)streak++;else break}
@@ -761,7 +748,7 @@ function etfView(){
   out+=`<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
     ${card('Last day ('+e(last.d)+')',M(last.f),cls(last.f),streak>1?streak+' '+(sg>0?'inflow':'outflow')+' days in a row':'')}
     ${card('Last 5 trading days',M(sumN(5)),cls(sumN(5)))}${card('Last 20 trading days',M(sumN(20)),cls(sumN(20)))}
-    ${card('Since launch',M(last.cum),cls(last.cum))}${card('Total net assets',A(last.na),'')}</div>`;
+    ${card('Since tracking began ('+e(S[S.length-1].d)+')',M(last.cum),cls(last.cum))}${card('Net assets (funds covered)',A(last.na),'')}</div>`;
   /* daily bars, oldest → newest */
   const bars=S.slice(0,40).reverse(),mx=Math.max(1,...bars.map(r=>Math.abs(r.f)));
   out+=`<div style="display:flex;align-items:center;gap:2px;height:140px;margin:4px 0 2px;border-bottom:1px solid var(--line)">${bars.map(r=>{const h=Math.round(Math.abs(r.f)/mx*65);
@@ -769,17 +756,17 @@ function etfView(){
     <div style="display:flex;justify-content:space-between;font-size:11px;opacity:.6;margin-bottom:14px"><span>${e(bars[0].d)}</span><span>daily total net flow, last ${bars.length} trading days (hover a bar)</span><span>${e(bars[bars.length-1].d)}</span></div>`;
   /* per fund */
   const F=(D.funds||[]).map(f=>{const h=f.h.slice().sort((a,b)=>a.d<b.d?1:-1),l=h[0]||{};
-    const s=n=>h.slice(0,n).reduce((t,r)=>t+r.f,0);return {t:f.ticker,n:f.name,d:l.d,f:l.f,f5:s(5),f20:s(20),na:l.na,sh:l.sh,pd:l.pd,big:h.slice(0,5).filter(r=>Math.abs(r.f)>=min).length}})
+    const s=n=>h.slice(0,n).reduce((t,r)=>t+r.f,0);return {t:f.ticker,n:f.name,d:l.d,fr:l.from,f:l.f,f5:s(5),f20:s(20),na:l.na,sh:l.sh,big:h.slice(0,5).filter(r=>Math.abs(r.f)>=min).length}})
     .filter(x=>x.d).sort((a,b)=>Math.abs(b.f)-Math.abs(a.f)||b.na-a.na);
   const ins=F.filter(x=>x.f>0).sort((a,b)=>b.f-a.f),outs=F.filter(x=>x.f<0).sort((a,b)=>a.f-b.f);
   const nm=L=>L.slice(0,3).map(x=>`<b>${e(x.t)}</b> ${M(x.f)}`).join(', ');
   out+=`<div class="banner" style="margin-bottom:10px"><b>Where it moved on ${e(F[0]?F[0].d:last.d)}:</b> ${ins.length?'money went <span class="pos">into</span> '+nm(ins):'no fund took money in'}${outs.length?' · money came <span class="neg">out of</span> '+nm(outs):' · no fund lost money'}.
     ${F.filter(x=>Math.abs(x.f)>=min).length} fund(s) moved $${etfMin()}M or more that day (🐋).</div>`;
   const pc=x=>x==null||!isFinite(x)?'–':(x*100).toFixed(2)+'%';
-  out+=`<div style="overflow-x:auto"><table><thead><tr><th>Fund</th><th>Last day</th><th>Last 5 days</th><th>Last 20 days</th><th>Net assets</th><th>Share</th><th>Prem / disc</th><th>Big days (5d)</th></tr></thead><tbody>${F.map(x=>
-    `<tr><td><b>${Math.abs(x.f)>=min?'🐋 ':''}${e(x.t)}</b> <span style="opacity:.6;font-size:11px">${e(x.n)}</span></td><td class="${cls(x.f)}"><b>${M(x.f)}</b></td><td class="${cls(x.f5)}">${M(x.f5)}</td><td class="${cls(x.f20)}">${M(x.f20)}</td><td>${A(x.na)}</td><td>${pc(x.sh)}</td><td>${pc(x.pd)}</td><td>${x.big?x.big+' 🐋':'–'}</td></tr>`).join('')}</tbody></table></div>
-    <div style="font-size:11px;opacity:.65;margin-top:8px">Data: SoSoValue (US spot ${ETF.asset} ETFs). Flows settle T+1, so the newest day appears the morning after the US close; fund-level history covers about the last month. A flow is money created into or redeemed from a fund, not a price signal on its own. Analysis only, not advice.</div>`;
-  return out;
+  out+=`<div style="overflow-x:auto"><table><thead><tr><th>Fund</th><th>Last day</th><th>Last 5 days</th><th>Last 20 days</th><th>Net assets</th><th>Share</th><th>Period</th><th>Big days (5d)</th></tr></thead><tbody>${F.map(x=>
+    `<tr><td><b>${Math.abs(x.f)>=min?'🐋 ':''}${e(x.t)}</b> <span style="opacity:.6;font-size:11px">${e(x.n)}</span></td><td class="${cls(x.f)}"><b>${M(x.f)}</b></td><td class="${cls(x.f5)}">${M(x.f5)}</td><td class="${cls(x.f20)}">${M(x.f20)}</td><td>${A(x.na)}</td><td>${pc(x.sh)}</td><td style="font-size:11px;opacity:.7">${e(x.fr)} → ${e(x.d)}</td><td>${x.big?x.big+' 🐋':'–'}</td></tr>`).join('')}</tbody></table></div>
+    <div style="font-size:11px;opacity:.65;margin-top:8px">Data: the issuers' own fund pages, read by your OCC server: flow = change in shares outstanding × NAV. Covers ${e(D.funds.map(f=>f.ticker).join(', '))} only; Fidelity, Grayscale, ARK and the other issuers block scripts, so use Farside for the full picture. Days the server wasn't running are merged into the next reading (see Period). Flows settle T+1. A flow is money created into or redeemed from a fund, not a price signal on its own. Analysis only, not advice.</div>`;
+  return out+far;
 }
 
   /* ---- end ---- */

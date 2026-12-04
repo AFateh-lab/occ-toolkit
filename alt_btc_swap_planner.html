@@ -317,9 +317,19 @@ setInterval(refresh, 10000);
 const SOD = ['BTC','ETH','BNB','SOL','XRP','ADA','DOGE','AVAX','LINK','LTC','TRX','DOT','SUI','TON'];
 async function swapOfDay(){
   try{
-    const list = SOD.filter(c => byPair[c+'|USDT']);
-    const day = await getJ(`${API}/ticker/24hr?symbols=${encodeURIComponent(JSON.stringify(list.map(c=>c+'USDT')))}`);
-    const d24 = Object.fromEntries(day.map(x => [x.symbol.replace(/USDT$/,''), +x.priceChangePercent]));
+    /* universe: the 500 most traded coins against USDT today (no stablecoins, no leveraged tokens) */
+    const STABLE = new Set(['USDC','FDUSD','TUSD','DAI','USDP','BUSD','EUR','EURI','AEUR','USDE','PYUSD','XUSD','BFUSD','USD1','RLUSD','PAXG','XAUT']);
+    if (!window.NONCRYPTO) { window.NONCRYPTO = new Set();   /* tokenized stocks/ETFs (Binance tag "bStocks") are not coins: leave them out */
+      try { const p = await getJ('https://www.binance.com/bapi/asset/v2/public/asset-service/product/get-products?includeEtf=false');
+        for (const x of p.data || []) if ((x.tags||[]).includes('bStocks')) NONCRYPTO.add(x.b); } catch(e) { window.NONCRYPTO = null; } }
+    const all = await getJ(`${API}/ticker/24hr`);
+    const uni = all.filter(x => x.symbol.endsWith('USDT') && sym[x.symbol]).map(x => ({c:x.symbol.slice(0,-4), d:+x.priceChangePercent, v:+x.quoteVolume}))
+      .filter(x => !STABLE.has(x.c) && !(window.NONCRYPTO && NONCRYPTO.has(x.c)) && !/(UP|DOWN|BULL|BEAR)$/.test(x.c) && x.v > 0).sort((a,b)=>b.v-a.v).slice(0,500);
+    const d24 = Object.fromEntries(uni.map(x => [x.c, x.d]));
+    /* the full score needs daily candles: read them for the 25 best and 25 worst today, the majors and your From coin */
+    const byDay = uni.slice().sort((a,b)=>b.d-a.d);
+    const list = [...new Set([...byDay.slice(0,25), ...byDay.slice(-25)].map(x=>x.c).concat(SOD.filter(c=>d24[c]!=null), d24[from]!=null?[from]:[]))];
+    $('sodAt').textContent = `· top ${uni.length} coins by volume · reading ${list.length}…`;
     const ks = await Promise.all(list.map(c => getJ(`${API}/klines?symbol=${c}USDT&interval=1d&limit=21`).catch(()=>null)));
     const rows = list.map((c,i) => {
       const k = ks[i]; if (!k || k.length < 21) return null;
@@ -340,9 +350,9 @@ async function swapOfDay(){
     if (best.cash && coins.length > 1) pick += `<div style="margin-top:6px">To stay in coins: <b>${worst.c} → ${coins[0].c}</b>, the strongest coin (${pc(coins[0].d24)} today, week ${pc(coins[0].c7)}).${go(worst.c,coins[0].c)}</div>`;
     if (held && held.c !== worst.c) pick += `<div style="margin-top:6px">For your <b>${from}</b> (rank ${rows.indexOf(held)+1} of ${rows.length}): the stronger side today is <b>${best.c}</b>.${go(from,best.c)}</div>`;
     $('sod').innerHTML = pick + `<table style="width:100%;margin-top:10px;font-size:13px;border-collapse:collapse"><tr style="color:var(--mute);text-align:left"><th>#</th><th>Coin</th><th>vs USDT today</th><th>7 days</th><th>20-day trend</th><th>Strength</th></tr>`
-      + rows.map((r,i)=>`<tr style="border-top:1px solid #222733${r.cash?';opacity:.8':''}"><td>${i+1}</td><td>${logo(r.c,16)} ${r.c}${r.cash?' (cash)':''}</td><td>${r.cash?'–':pc(r.d24)}</td><td>${r.cash?'–':pc(r.c7)}</td><td>${r.cash?'–':r.trend>0?'<span class="up">▲ above</span>':'<span class="down">▼ below</span>'}</td><td><b>${r.score>=0?'+':''}${r.score.toFixed(1)}</b></td></tr>`).join('')
-      + `</table><div class="note" style="margin-top:8px">Strength = today's change + one third of the 7-day change + 2 if above (−2 if below) its 20-day average. USDT scores 0. A momentum ranking of what is strong today, not a forecast or advice; fees apply to every swap.</div>`;
-    $('sodAt').textContent = '· ' + new Date().toLocaleTimeString();
+      + rows.map((r,i)=>(i<12||i>=rows.length-5||r.c===from)?`<tr style="border-top:1px solid #222733${r.cash?';opacity:.8':''}"><td>${i+1}</td><td>${logo(r.c,16)} ${r.c}${r.cash?' (cash)':''}</td><td>${r.cash?'–':pc(r.d24)}</td><td>${r.cash?'–':pc(r.c7)}</td><td>${r.cash?'–':r.trend>0?'<span class="up">▲ above</span>':'<span class="down">▼ below</span>'}</td><td><b>${r.score>=0?'+':''}${r.score.toFixed(1)}</b></td></tr>`:(i===12?`<tr><td colspan="6" style="color:var(--mute);text-align:center">⋯ ${rows.length-17} more ⋯</td></tr>`:'')).join('')
+      + `</table><div class="note" style="margin-top:8px">Stablecoins, leveraged tokens and tokenized stocks (bStocks) are left out. Strength = today's change + one third of the 7-day change + 2 if above (−2 if below) its 20-day average. USDT scores 0. A momentum ranking of what is strong today, not a forecast or advice; fees apply to every swap.</div>`;
+    $('sodAt').textContent = `· from the top ${uni.length} coins by volume · ${new Date().toLocaleTimeString()}`;
   }catch(e){ $('sod').textContent = 'Could not rank the majors: ' + e.message; }
 }
 document.addEventListener('click', e => { const b = e.target.closest('.sodgo'); if (!b) return;

@@ -38,8 +38,8 @@ footer{color:var(--dim);font-size:12px;padding:6px 20px 30px;max-width:1500px;ma
 <main>
 <div class="banner"><b>Analysis only.</b> For leveraged USDT-margined perpetuals: long and short, with stop, position size, margin and estimated liquidation. Signals come from the main kit's own indicator stack (EMA 50/200, daily trend, SuperTrend, Ichimoku, ADX, RSI, MACD, UT Bot, WaveTrend, Squeeze, market structure) read with the 🧭 Summary rule, plus the bots' votes and TradingView alerts when the OCC server is running. Public Binance data only: no account, no API keys, no orders. Not a back-tested strategy and not personal investment advice — check every number on the exchange before acting.</div>
 <div class="controls" id="settings"></div>
-<div class="controls"><div><label id="coinsrc">Coins</label><input id="coins" spellcheck="false"></div>
-<button id="coinsave">Use these coins</button><button id="coinreset" title="forget the list saved here and follow the main kit's ★ My list again">Follow ★ My list</button>
+<div class="controls"><div><label id="coinsrc">Coins</label><input id="coins" spellcheck="false" placeholder="type your coins: BTC, ETH, SOL…"></div>
+<button id="coinsave" title="save this list for this kit only">💾 Save my list</button><button id="coinreset" title="forget the list saved here and follow the main kit's ★ My list again">Follow ★ My list</button>
 <button class="primary" id="refresh">Refresh now</button><span class="dim mono" id="status"></span></div>
 <div id="boards"></div>
 </main>
@@ -292,6 +292,8 @@ const ago=t=>{const m=(Date.now()-t)/60e3;return m<90?Math.round(m)+' min ago':m
 const DEFAULT_COINS=['BTC','ETH','BNB','SOL','XRP','DOGE','ADA','LINK','AVAX','LTC'];
 const baseOf=s=>String(s||'').toUpperCase().trim().replace(/USD_PERP$|USDT$|USDC$/,'').replace(/[^A-Z0-9]/g,'');
 function kitCoins(){
+  const mine=lsGet('occ_kits_coins_'+KIT.key,null);   /* this kit's own list (Futures, Spot and Coin-M each keep their own) */
+  if(Array.isArray(mine)&&mine.length)return{list:mine,src:'your own list for this kit',own:1};
   const own=lsGet('occ_kits_coins',null);
   if(Array.isArray(own)&&own.length)return{list:own,src:'your saved list for the kits'};
   try{
@@ -454,9 +456,9 @@ function boot(){
       try{navigator.clipboard.writeText(d.copy).then(done,()=>prompt('Copy these settings:',d.copy))}catch(err){prompt('Copy these settings:',d.copy)}}
     else if(t.id==='refresh')runAll();
     else if(t.id==='coinsave'){const L=[...new Set($('coins').value.split(/[\s,;]+/).map(baseOf).filter(Boolean))];
-      if(L.length)lsSet('occ_kits_coins',L);else{try{localStorage.removeItem('occ_kits_coins')}catch(err){}}
+      if(L.length)lsSet('occ_kits_coins_'+KIT.key,L);else{try{localStorage.removeItem('occ_kits_coins_'+KIT.key)}catch(err){}}
       const k2=kitCoins();$('coins').value=k2.list.join(', ');$('coinsrc').textContent='Coins: '+k2.src;ST.res={};runAll()}
-    else if(t.id==='coinreset'){try{localStorage.removeItem('occ_kits_coins')}catch(err){}
+    else if(t.id==='coinreset'){try{localStorage.removeItem('occ_kits_coins_'+KIT.key);localStorage.removeItem('occ_kits_coins')}catch(err){}
       const k2=kitCoins();$('coins').value=k2.list.join(', ');$('coinsrc').textContent='Coins: '+k2.src;ST.res={};runAll()}});
   paint();runAll();
   setInterval(()=>{if(!ST.busy&&Date.now()-ST.at>15*60e3)runAll()},60e3);
@@ -858,7 +860,7 @@ function etfView(){
   const head=`<h2>💵 ETF flows — where the money in the spot ${ETF.asset} ETFs is moving</h2>`;
   const lk=(u,l)=>`<a href="${u}" target="_blank" rel="noopener"><button class="primary">${l} ↗</button></a>`;
   const FA=etfFar(ETF.asset);
-  const far=`<details class="fcell" style="padding:10px 14px;margin:8px 0"${etfKey()?'':' open'}><summary style="cursor:pointer"><b>🔑 Automatic, every fund (SoSoValue)</b> <span style="opacity:.7;font-size:12px">${etfKey()?'key saved — reads all funds by itself every 3 h'+(SV.err?' · last error: '+e(SV.err):''):'one-time setup, then nothing to paste ever'}</span></summary>
+  const far=`<details class="fcell" style="padding:10px 14px;margin:8px 0"><summary style="cursor:pointer"><b>🔑 Automatic, every fund (SoSoValue)</b> <span style="opacity:.7;font-size:12px">${etfKey()?'key saved — reads all funds by itself every 3 h'+(SV.err?' · last error: '+e(SV.err):''):'optional — only if you want every fund (needs a SoSoValue sign-in)'}</span></summary>
     <div style="font-size:12px;opacity:.8;margin:8px 0;line-height:1.5">Sign in at <a href="https://sosovalue.com/developer/dashboard" target="_blank" rel="noopener">sosovalue.com/developer/dashboard</a>, click <b>Apply your Key</b>, and paste the key here once it is approved. From then on the tool reads every US spot BTC and ETH ETF, the cash in/out and the 📡 flow signal on its own. The key stays in this browser and is sent only to SoSoValue.</div>
     <div style="display:flex;gap:8px"><input id="etf_key" type="password" placeholder="${etfKey()?'key saved — paste a new one to replace it':'SoSoValue API key'}" style="width:320px" autocomplete="off"><button class="primary" data-etf="svsave">Save key</button>${etfKey()?'<button data-etf="svforget" style="font-size:11px">Forget key</button>':''}</div></details>
   <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0"><b style="align-self:center">All funds on Farside:</b>${lk('https://farside.co.uk/btc/','₿ Bitcoin ETF flows')}${lk('https://farside.co.uk/eth/','Ξ Ether ETF flows')}</div>

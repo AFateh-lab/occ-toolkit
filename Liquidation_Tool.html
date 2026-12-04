@@ -393,6 +393,7 @@ function dirPaint(){
     <div class="note" style="margin-top:4px">A reading of the current market, not a signal or advice. Use your own stop.</div>`;
 }
 $('sym').addEventListener('keydown',e=>{if(e.key==='Enter')$('load').click()});
+{ const q=new URLSearchParams(location.search).get('sym'); if(q) $('sym').value=q.toUpperCase().replace(/USDT$/,''); }
 $('load').click();
 </script>
 </body>

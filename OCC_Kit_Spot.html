@@ -422,7 +422,7 @@ function boardHtml(B){
   show.sort((p,q)=>rk(p)-rk(q)||((q.x&&q.x.a.share)||0)-((p.x&&p.x.a.share)||0));
   const fb=(k,l,c)=>`<button data-f="${B.id}:${k}" class="${F===k?'on':''}">${l} · ${c||0}</button>`;
   const nc=B.cols.length+2;
-  const rows=show.map(x=>{const nm=`<td><b>${esc(baseOf(x.label))}</b>${x.x?`<div class="dim mono">${price(x.x.px)}</div>`:''}</td>`;
+  const rows=show.map(x=>{const nm=`<td><b>${esc(baseOf(x.label))}</b>${window.LIQ_LINK?` <a href="Liquidation_Tool.html?sym=${encodeURIComponent(baseOf(x.label))}" target="_blank" rel="noopener" title="Open ${esc(baseOf(x.label))} in the Liquidation tool" style="text-decoration:none">💥</a>`:''}${x.x?`<div class="dim mono">${price(x.x.px)}</div>`:''}</td>`;
     if(x.wait)return `<tr>${nm}<td colspan="${nc-1}" class="dim">${ST.busy?'reading…':'not read yet'}</td></tr>`;
     if(x.err)return `<tr>${nm}<td colspan="${nc-1}" class="dim">no reading — ${esc(x.err)}</td></tr>`;
     const key=B.id+'|'+x.label,op=ST.open[key];

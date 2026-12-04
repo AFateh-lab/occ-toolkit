@@ -35717,7 +35717,7 @@ async function etfLoad(force){
   if(!force&&ETF.raw&&Date.now()-ETF.at<10*60e3)return;
   ETF.busy=true;ETF.err='';ETF.prog='reading the OCC server…';if(mode==='etf')render();
   try{
-    const r=await fetch('/etf-flows',{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);
+    let r=null;try{r=await fetch('/etf-flows',{cache:'no-store'})}catch(_){}if(!r||!r.ok)r=await fetch('etf-flows.json',{cache:'no-store'});if(!r.ok)throw new Error('HTTP '+r.status);
     const j=await r.json();ETF.raw=j;ETF.at=Date.now();
     for(const A of ['BTC','ETH']){
       const funds=j.funds.filter(f=>f.asset===A),by={};
@@ -35730,9 +35730,57 @@ async function etfLoad(force){
   }catch(e){ETF.err=e.message||String(e)}
   ETF.busy=false;ETF.prog='';if(mode==='etf')render();
 }
+/* ---- Farside import: you copy the table from farside.co.uk/btc or /eth in your own browser and paste it here (Farside blocks scripts).
+        Imports are merged by date and kept in this browser; they cover every fund, not only the ones the server can read. ---- */
+const etfFarAll=()=>{try{return JSON.parse(localStorage.getItem('occ_etf_farside')||'{}')||{}}catch(e){return {}}};
+const etfFar=a=>{const F=etfFarAll()[a];return F&&F.days&&Object.keys(F.days).length?F:null};
+const etfSrc=()=>localStorage.getItem('occ_etf_src')||'farside';
+function etfParseFarside(txt){
+  const MON={Jan:'01',Feb:'02',Mar:'03',Apr:'04',May:'05',Jun:'06',Jul:'07',Aug:'08',Sep:'09',Oct:'10',Nov:'11',Dec:'12'};
+  const tok=String(txt||'').split(/[\t\r\n]+/).map(x=>x.trim()).filter(Boolean);
+  const num=x=>{x=x.replace(/[,$\s]/g,'');if(x==='-'||x==='–'||x==='')return 0;const m=/^\((.*)\)$/.exec(x);const v=parseFloat(m?m[1]:x);return isFinite(v)?(m?-v:v):null};
+  const dre=/^(\d{1,2})\s+([A-Z][a-z]{2})\s+(\d{4})$/;
+  /* tickers: the run of all-caps names before the first date (Farside lists them in column order, Total last) */
+  let first=tok.findIndex(t=>dre.test(t)); if(first<0)throw new Error('no dates found — copy the whole table, header and dates included');
+  const SKIP={TOTAL:1,FEE:1,SEED:1,'N/A':1,US:1};
+  let tick=[];for(let i=0;i<first;i++){const t=tok[i];if(/^[A-Z]{2,5}$/.test(t)&&!SKIP[t]&&tick.indexOf(t)<0)tick.push(t);if(/^Fee$/i.test(t))break}
+  if(!tick.length)throw new Error('no fund tickers found — include the header row (IBIT, FBTC… or ETHA, FETH…)');
+  const asset=tick.indexOf('IBIT')>=0||tick.indexOf('GBTC')>=0?'BTC':tick.indexOf('ETHA')>=0||tick.indexOf('ETHE')>=0?'ETH':null;
+  if(!asset)throw new Error('could not tell whether this is the Bitcoin or the Ether table');
+  const days={};let cum=null;
+  for(let i=first;i<tok.length;i++){const m=dre.exec(tok[i]),isTot=/^Total$/i.test(tok[i])&&i>first;
+    if(!m&&!isTot)continue;
+    const v=[];let j=i+1;while(v.length<tick.length+1&&j<tok.length){const n=num(tok[j]);if(n===null)break;v.push(n);j++}
+    if(v.length<tick.length+1)continue;
+    const row={total:v[tick.length]*1e6,f:{}};tick.forEach((t,k)=>row.f[t]=v[k]*1e6);
+    if(isTot){cum=row;break}
+    days[m[3]+'-'+MON[m[2]]+'-'+m[1].padStart(2,'0')]=row;i=j-1;}
+  if(!Object.keys(days).length)throw new Error('found the header but no daily rows');
+  return {asset,tickers:tick,days,cum};
+}
+function etfImport(txt){
+  const P=etfParseFarside(txt),all=etfFarAll(),old=all[P.asset]||{days:{}};
+  const days=Object.assign({},old.days,P.days);
+  all[P.asset]={at:Date.now(),tickers:P.tickers,days,cum:P.cum||old.cum||null,lastDay:Object.keys(P.days).sort().pop()};
+  localStorage.setItem('occ_etf_farside',JSON.stringify(all));localStorage.setItem('occ_etf_src','farside');
+  return P;
+}
+function etfFromFarside(a){
+  const F=etfFar(a);if(!F)return null;
+  const ds=Object.keys(F.days).sort(),lastCum=F.cum&&F.cum.total;let cum=lastCum!=null?lastCum:0;
+  const sum=ds.map(d=>({d,f:F.days[d].total,na:NaN,cum:0}));
+  if(lastCum!=null){for(let i=sum.length-1;i>=0;i--){sum[i].cum=cum;cum-=sum[i].f}}else{let c=0;for(const x of sum){c+=x.f;x.cum=c}}
+  const funds=F.tickers.map(t=>({ticker:t,name:'',h:ds.filter(d=>F.days[d].f[t]!=null).map((d,i,arr)=>({d,from:i?arr[i-1]:d,f:F.days[d].f[t],na:NaN,sh:null})),cumAll:F.cum&&F.cum.f[t]}));
+  return {at:F.at,sum,funds,src:'farside'};
+}
 function etfStart(){etfLoad(false)}
 document.addEventListener('click',e=>{const t=e.target.closest&&e.target.closest('[data-etf]');if(!t)return;const v=t.dataset.etf;
   if(v==='re')etfLoad(true);
+  else if(v==='imp'){const ta=document.getElementById('etf_paste'),box=document.getElementById('etf_impmsg');
+    try{const P=etfImport(ta?ta.value:'');ETF.asset=P.asset;localStorage.setItem('occ_etf_asset',P.asset);ETF.impMsg='✓ Imported '+Object.keys(P.days).length+' days × '+P.tickers.length+' funds of the '+(P.asset==='BTC'?'Bitcoin':'Ether')+' table.';render()}
+    catch(err){if(box)box.textContent='✗ '+(err.message||err)}}
+  else if(v==='src-farside'||v==='src-server'){localStorage.setItem('occ_etf_src',v.slice(4));render()}
+  else if(v==='farclear'){const all=etfFarAll();delete all[ETF.asset];localStorage.setItem('occ_etf_farside',JSON.stringify(all));render()}
   else if(v==='BTC'||v==='ETH'){ETF.asset=v;localStorage.setItem('occ_etf_asset',v);render()}});
 document.addEventListener('change',e=>{if(e.target&&e.target.id==='etf_min'){localStorage.setItem('occ_etf_min',String(Math.max(0,+e.target.value||0)));render()}});
 function etfView(){
@@ -35742,12 +35790,19 @@ function etfView(){
   const cls=x=>x>0?'pos':x<0?'neg':'';
   const head=`<h2>💵 ETF flows — where the money in the spot ${ETF.asset} ETFs is moving</h2>`;
   const lk=(u,l)=>`<a href="${u}" target="_blank" rel="noopener"><button class="primary">${l} ↗</button></a>`;
-  const far=`<div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0"><b style="align-self:center">All funds on Farside:</b>${lk('https://farside.co.uk/btc/','₿ Bitcoin ETF flows')}${lk('https://farside.co.uk/eth/','Ξ Ether ETF flows')}</div>`;
-  if(ETF.err&&!ETF.raw)return head+`<div class="banner">This tab reads ETF flows from your OCC server, which isn't reachable here (${e(ETF.err)}). Open the toolkit with a Desktop shortcut (OCC Toolkit or OCC ETF Flows) so the server runs.</div>`+far;
-  const D=ETF.data[ETF.asset],min=etfMin()*1e6;
+  const FA=etfFar(ETF.asset);
+  const far=`<div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0"><b style="align-self:center">All funds on Farside:</b>${lk('https://farside.co.uk/btc/','₿ Bitcoin ETF flows')}${lk('https://farside.co.uk/eth/','Ξ Ether ETF flows')}</div>
+  <details class="fcell" style="padding:10px 14px;margin-top:8px"${FA?'':' open'}><summary style="cursor:pointer"><b>📋 Import from Farside</b> <span style="opacity:.7;font-size:12px">${FA?'last import '+new Date(FA.at).toLocaleString()+' · '+Object.keys(FA.days).length+' days, up to '+e(FA.lastDay||''):'every fund, in about 10 seconds a day'}</span></summary>
+    <div style="font-size:12px;opacity:.8;margin:8px 0;line-height:1.5">1. Open Farside's <b>Bitcoin</b> or <b>Ether</b> page with a button above. 2. Select the whole table, from the fund names down to the <b>Total</b> row, and copy it (⌘C). 3. Paste it below and press Import. It tells Bitcoin and Ether apart by itself; new imports are merged with earlier ones by date.</div>
+    <textarea id="etf_paste" rows="4" style="width:100%;font:11px var(--mono)" placeholder="Paste the Farside table here"></textarea>
+    <div style="display:flex;gap:8px;align-items:center;margin-top:6px"><button class="primary" data-etf="imp">Import</button><span id="etf_impmsg" style="font-size:12px">${e(ETF.impMsg||'')}</span>${FA?'<button data-etf="farclear" style="margin-left:auto;font-size:11px">Delete imported '+ETF.asset+' data</button>':''}</div></details>`;
+  const useFar=FA&&etfSrc()==='farside';
+  if(ETF.err&&!ETF.raw&&!useFar)return head+`<div class="banner">This tab reads ETF flows from your OCC server, which isn't reachable here (${e(ETF.err)}). Open the toolkit with a Desktop shortcut (OCC Toolkit or OCC ETF Flows) so the server runs.</div>`+far;
+  const D=useFar?etfFromFarside(ETF.asset):ETF.data[ETF.asset],min=etfMin()*1e6;
   const btn=(v,l)=>`<button data-etf="${v}" class="${ETF.asset===v?'on primary':''}">${l}</button>`;
-  const st=ETF.busy?ETF.prog:ETF.err?'could not read: '+ETF.err:D?'updated '+new Date(D.at).toLocaleString()+' · the server re-reads the fund pages every 2 h':'';
-  let out=head+`<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0 12px">${btn('BTC','₿ Bitcoin ETFs')}${btn('ETH','Ξ Ether ETFs')}<button data-etf="re"${ETF.busy?' disabled':''}>Refresh now</button>
+  const st=useFar?'Farside import of '+new Date(FA.at).toLocaleString():ETF.busy?ETF.prog:ETF.err?'could not read: '+ETF.err:D?'updated '+new Date(D.at).toLocaleString()+' · the server re-reads the fund pages every 2 h':'';
+  const srcb=FA?`<span style="font-size:12px;opacity:.8;margin-left:8px">Source:</span><button data-etf="src-farside" class="${useFar?'on primary':''}" style="font-size:12px">Farside (all funds)</button><button data-etf="src-server" class="${useFar?'':'on primary'}" style="font-size:12px">OCC server</button>`:'';
+  let out=head+`<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0 12px">${btn('BTC','₿ Bitcoin ETFs')}${btn('ETH','Ξ Ether ETFs')}<button data-etf="re"${ETF.busy?' disabled':''}>Refresh now</button>${srcb}
     <label style="font-size:12px;opacity:.8;margin-left:8px">Flag funds moving ≥ $<input id="etf_min" type="number" min="0" step="1" value="${etfMin()}" style="width:64px">M a day</label>
     <span style="opacity:.7;font-size:12px">${e(st)}</span></div>`;
   if(!D||!D.sum||!D.sum.length){ const fs=((D&&D.funds)||[]).filter(f=>f.na); const tot=fs.reduce((t,f)=>t+f.na,0);
@@ -35761,7 +35816,29 @@ function etfView(){
   out+=`<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px">
     ${card('Last day ('+e(last.d)+')',M(last.f),cls(last.f),streak>1?streak+' '+(sg>0?'inflow':'outflow')+' days in a row':'')}
     ${card('Last 5 trading days',M(sumN(5)),cls(sumN(5)))}${card('Last 20 trading days',M(sumN(20)),cls(sumN(20)))}
-    ${card('Since tracking began ('+e(S[S.length-1].d)+')',M(last.cum),cls(last.cum))}${card('Net assets (funds covered)',A(last.na),'')}</div>`;
+    ${useFar&&FA.cum?card('Since launch (Farside total)',M(last.cum),cls(last.cum)):card('Since tracking began ('+e(S[S.length-1].d)+')',M(last.cum),cls(last.cum))}${useFar?'':card('Net assets (funds covered)',A(last.na),'')}</div>`;
+  /* ---- cash in / cash out and the flow signal ---- */
+  {const FF=(D.funds||[]).map(f=>f.h.slice().sort((a,b)=>a.d<b.d?1:-1));
+   const io=n=>{let i=0,o=0;const ds=S.slice(0,n).map(r=>r.d);for(const h of FF)for(const r of h)if(ds.indexOf(r.d)>=0){if(r.f>0)i+=r.f;else o+=r.f}return {i,o,net:S.slice(0,n).reduce((t,r)=>t+r.f,0)}};
+   const P=[['Last day',1],['Last 5 days',5],['Last 20 days',20]].map(([l,n])=>[l,io(Math.min(n,S.length))]);
+   out+=`<div style="overflow-x:auto;margin-bottom:12px"><table><thead><tr><th>Period</th><th>💰 Cash in</th><th>💸 Cash out</th><th>Net</th><th>In-days / out-days</th></tr></thead><tbody>${P.map(([l,x],k)=>{const n=[1,5,20][k],sl=S.slice(0,n);
+     return `<tr><td>${l}</td><td class="pos"><b>${M(x.i)}</b></td><td class="neg"><b>${M(x.o)}</b></td><td class="${cls(x.net)}"><b>${M(x.net)}</b></td><td>${sl.filter(r=>r.f>0).length} / ${sl.filter(r=>r.f<0).length}</td></tr>`}).join('')}</tbody></table></div>`;
+   /* score: 5-day net vs the usual size of a day, the streak, and today against the 5-day direction */
+   const avg=S.slice(0,20).reduce((t,r)=>t+Math.abs(r.f),0)/Math.max(1,Math.min(20,S.length))||1;
+   const n5=sumN(Math.min(5,S.length)),ins5=S.slice(0,5).filter(r=>r.f>0).length;
+   let sc=Math.max(-2,Math.min(2,n5/(avg*2.5)))+(streak>=3?(sg>0?1:-1):0)+(sg!==0&&Math.sign(n5)!==sg?(sg>0?0.5:-0.5):0);
+   const turnUp=sg>0&&n5<0&&streak>=1,turnDn=sg<0&&n5>0&&streak>=1;
+   const V=sc>=1.5?['STRONG INFLOW','var(--long)','🟢🟢','ETF buyers are adding money day after day. Big-money demand supports the price; dips have tended to be bought while this lasts. Longs agree with the flow; shorts are fighting it.']
+     :sc>=0.5?['INFLOW','var(--long)','🟢','More money is coming in than going out. Mildly supportive for the price; longs agree with the flow, but it is not a strong push.']
+     :sc>-0.5?['MIXED / NEUTRAL','#f59e0b','🟡','Money is going both ways with no clear side. The ETF flow gives no edge now — let price structure and your other signals decide.']
+     :sc>-1.5?['OUTFLOW','var(--short)','🔴','More money is leaving than arriving. Pressure on the price; new longs go against the flow, shorts agree with it.']
+     :['STRONG OUTFLOW','var(--short)','🔴🔴','ETF holders are pulling money out day after day. Steady selling pressure; rallies have tended to be sold while this lasts. Wait for the flow to turn before trusting a bounce; shorts agree with the flow.'];
+   const turn=turnUp?' <b>Watch:</b> today broke the outflow run with an inflow — two or three more inflow days would confirm a turn.':turnDn?' <b>Watch:</b> today broke the inflow run with an outflow — if it repeats, the support is fading.':'';
+   out+=`<div class="fcell" style="padding:12px 16px;margin-bottom:14px;border-left:4px solid ${V[1]}"><div style="font-size:11px;opacity:.7">📡 ETF FLOW SIGNAL · ${ETF.asset} · score ${sc.toFixed(1)} (−3 … +3)</div>
+     <div style="font:800 22px var(--mono);color:${V[1]};margin:2px 0 6px">${V[2]} ${V[0]}</div>
+     <div style="line-height:1.55">${V[3]}${turn}</div>
+     <div style="font-size:12px;opacity:.75;margin-top:6px">Based on: 5-day net ${M(n5)} (${ins5} of ${Math.min(5,S.length)} days inflow), ${streak} ${sg>0?'inflow':'outflow'} day(s) in a row, a usual day ≈ ${M(avg).replace('+','')}.
+     How to use it: as a filter — trade in the direction of the flow, size down against it, and confirm with price (🧭 Summary, 📣 OCC Signals). ETF flows lag price by a day and are not a timing signal on their own. This is a rules-based market reading, not personal financial advice: it does not know your money, goals or positions.</div></div>`;}
   /* daily bars, oldest → newest */
   const bars=S.slice(0,40).reverse(),mx=Math.max(1,...bars.map(r=>Math.abs(r.f)));
   out+=`<div style="display:flex;align-items:center;gap:2px;height:140px;margin:4px 0 2px;border-bottom:1px solid var(--line)">${bars.map(r=>{const h=Math.round(Math.abs(r.f)/mx*65);
@@ -35778,7 +35855,7 @@ function etfView(){
   const pc=x=>x==null||!isFinite(x)?'–':(x*100).toFixed(2)+'%';
   out+=`<div style="overflow-x:auto"><table><thead><tr><th>Fund</th><th>Last day</th><th>Last 5 days</th><th>Last 20 days</th><th>Net assets</th><th>Share</th><th>Period</th><th>Big days (5d)</th></tr></thead><tbody>${F.map(x=>
     `<tr><td><b>${Math.abs(x.f)>=min?'🐋 ':''}${e(x.t)}</b> <span style="opacity:.6;font-size:11px">${e(x.n)}</span></td><td class="${cls(x.f)}"><b>${M(x.f)}</b></td><td class="${cls(x.f5)}">${M(x.f5)}</td><td class="${cls(x.f20)}">${M(x.f20)}</td><td>${A(x.na)}</td><td>${pc(x.sh)}</td><td style="font-size:11px;opacity:.7">${e(x.fr)} → ${e(x.d)}</td><td>${x.big?x.big+' 🐋':'–'}</td></tr>`).join('')}</tbody></table></div>
-    <div style="font-size:11px;opacity:.65;margin-top:8px">Data: the issuers' own fund pages, read by your OCC server: flow = change in shares outstanding × NAV. Covers ${e(D.funds.map(f=>f.ticker).join(', '))} only; Fidelity, Grayscale, ARK and the other issuers block scripts, so use Farside for the full picture. Days the server wasn't running are merged into the next reading (see Period). Flows settle T+1. A flow is money created into or redeemed from a fund, not a price signal on its own. Analysis only, not advice.</div>`;
+    <div style="font-size:11px;opacity:.65;margin-top:8px">${useFar?'Data: your Farside import (farside.co.uk, US$ millions as published), all funds, merged by date; only the days you have pasted are shown. Flows settle T+1. A flow is money created into or redeemed from a fund, not a price signal on its own. Analysis only, not advice.</div>':''}<div style="font-size:11px;opacity:.65;margin-top:8px;${useFar?'display:none':''}">Data: the issuers' own fund pages, read by your OCC server: flow = change in shares outstanding × NAV. Covers ${e(D.funds.map(f=>f.ticker).join(', '))} only; Fidelity, Grayscale, ARK and the other issuers block scripts, so use Farside for the full picture. Days the server wasn't running are merged into the next reading (see Period). Flows settle T+1. A flow is money created into or redeemed from a fund, not a price signal on its own. Analysis only, not advice.</div>`;
   return out+far;
 }
 function render(){const m={dash,signals,occsig:osView,etf:etfView,positions,trace,logs:logView,health:healthView,live:liveView,whale:whaleView,chain:chainView,alerts:alertsView,trade:tradeView,big:bigView,fg:fgView,wild:wildView,liqmap:lmView,delta:dfView,manage:mgView,grid:grView,status:stView,struct:saView,emerg:emView,kpi:kpiView,range:rgView,movers:mvView,game:gmView,guess:gsView,crash:crView,placed:plView,hilo:hlView,chart:chView,mycoins:myView,gaps:gpView,backtest:btView,swing:swView,best6:b6View,lossrev:lrView,pairs:pxView,final:fnView,summary:sumView,radar:rdView};$('view').innerHTML=(m[mode]||dash)()}

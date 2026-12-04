@@ -782,7 +782,7 @@ async function etfLoad(force){
 /* ---- Farside import: you copy the table from farside.co.uk/btc or /eth in your own browser and paste it here (Farside blocks scripts).
         Imports are merged by date and kept in this browser; they cover every fund, not only the ones the server can read. ---- */
 const etfFarAll=()=>{try{return JSON.parse(localStorage.getItem('occ_etf_farside')||'{}')||{}}catch(e){return {}}};
-const etfFar=a=>{const F=etfFarAll()[a];return F&&F.days&&Object.keys(F.days).length?F:null};
+const etfFar=a=>null;   /* the Farside paste-in import was removed on request (2026-12-04): everything is automatic now */
 const etfSrc=()=>localStorage.getItem('occ_etf_src')||'farside';
 function etfParseFarside(txt){
   const MON={Jan:'01',Feb:'02',Mar:'03',Apr:'04',May:'05',Jun:'06',Jul:'07',Aug:'08',Sep:'09',Oct:'10',Nov:'11',Dec:'12'};
@@ -877,10 +877,7 @@ function etfView(){
     <div style="font-size:12px;opacity:.8;margin:8px 0;line-height:1.5">Sign in at <a href="https://sosovalue.com/developer/dashboard" target="_blank" rel="noopener">sosovalue.com/developer/dashboard</a>, click <b>Apply your Key</b>, and paste the key here once it is approved. From then on the tool reads every US spot BTC and ETH ETF, the cash in/out and the 📡 flow signal on its own. The key stays in this browser and is sent only to SoSoValue.</div>
     <div style="display:flex;gap:8px"><input id="etf_key" type="password" placeholder="${etfKey()?'key saved — paste a new one to replace it':'SoSoValue API key'}" style="width:320px" autocomplete="off"><button class="primary" data-etf="svsave">Save key</button>${etfKey()?'<button data-etf="svforget" style="font-size:11px">Forget key</button>':''}</div></details>
   <div style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0"><b style="align-self:center">All funds on Farside:</b>${lk('https://farside.co.uk/btc/','₿ Bitcoin ETF flows')}${lk('https://farside.co.uk/eth/','Ξ Ether ETF flows')}</div>
-  <details class="fcell" style="padding:10px 14px;margin-top:8px"${FA?'':' open'}><summary style="cursor:pointer"><b>📋 Import from Farside</b> <span style="opacity:.7;font-size:12px">${FA?'last import '+new Date(FA.at).toLocaleString()+' · '+Object.keys(FA.days).length+' days, up to '+e(FA.lastDay||''):'every fund, in about 10 seconds a day'}</span></summary>
-    <div style="font-size:12px;opacity:.8;margin:8px 0;line-height:1.5">1. Open Farside's <b>Bitcoin</b> or <b>Ether</b> page with a button above. 2. Select the whole table, from the fund names down to the <b>Total</b> row, and copy it (⌘C). 3. Paste it below and press Import. It tells Bitcoin and Ether apart by itself; new imports are merged with earlier ones by date.</div>
-    <textarea id="etf_paste" rows="4" style="width:100%;font:11px var(--mono)" placeholder="Paste the Farside table here"></textarea>
-    <div style="display:flex;gap:8px;align-items:center;margin-top:6px"><button class="primary" data-etf="imp">Import</button><span id="etf_impmsg" style="font-size:12px">${e(ETF.impMsg||'')}</span>${FA?'<button data-etf="farclear" style="margin-left:auto;font-size:11px">Delete imported '+ETF.asset+' data</button>':''}</div></details>`;
+`;
   const SVD=etfKey()&&SV.data[ETF.asset]&&SV.data[ETF.asset].sum&&SV.data[ETF.asset].sum.length?SV.data[ETF.asset]:null;
   const want=localStorage.getItem('occ_etf_src')||(etfKey()?'sosovalue':'farside');
   const useSV=!!SVD&&(want==='sosovalue'||(!FA&&want!=='server')),useFar=!useSV&&FA&&want!=='server';

@@ -72,6 +72,7 @@
         <div class="big"><span id="outLogo"></span><span id="out">—</span></div>
         <div style="color:var(--mute)" id="outUsd"></div>
         <div class="warn" id="warn"></div>
+        <div id="cvMain" style="margin-top:10px"></div>
       </div>
     </section>
 
@@ -105,7 +106,7 @@
     <div class="hdr">🔁 Swap of the day <span style="font-size:12px;color:var(--mute);font-weight:400" id="sodAt"></span></div>
     <div id="sod" style="color:var(--mute)">Reading the majors…</div>
   </section>
-  <p class="note">Chart shows how many <b>To</b> coins one <b>From</b> coin buys — rising means the From coin is gaining. Prices from Binance public API, refresh every 10s. Not financial advice.</p>
+  <p class="note">Chart shows how many <b>To</b> coins one <b>From</b> coin buys — rising means the From coin is gaining. Prices from Binance public API, refresh every 10s. Not financial advice. The Convert buttons only open Binance's Convert page; nothing is traded until you confirm it there.</p>
 </main>
 
 <script>
@@ -185,6 +186,7 @@ function pick(){
   const path = [f, ...route.map(l => l.b)];
   $('route').innerHTML = path.map(c => `${logo(c,20)}${c}`).join(' <span style="color:var(--mute)">→</span> ');
   $('legs').textContent = route.map(l => `${l.side} ${l.s}`).join(', ');
+  $('cvMain').innerHTML = cvLink(f,t).replace('Convert on Binance','Convert '+f+' → '+t+' on Binance');
   quotes = {}; refresh(); loadChart();
 }
 
@@ -313,6 +315,9 @@ $('tf').onclick = e => { const b=e.target.closest('button'); if(!b) return;
   [...$('tf').children].forEach(x=>x.classList.toggle('on',x===b)); tf={i:b.dataset.i,n:+b.dataset.n}; loadChart(); };
 addEventListener('resize', loadChart);
 setInterval(refresh, 10000);
+/* opens Binance's own Convert page with both coins filled in: you check the quote and confirm there yourself */
+const cvUrl = (a,b) => `https://www.binance.com/en/convert/${encodeURIComponent(a)}/${encodeURIComponent(b)}`;
+const cvLink = (a,b) => `<a href="${cvUrl(a,b)}" target="_blank" rel="noopener" style="text-decoration:none"><button style="background:#f0b90b;color:#111;font-weight:700;border-color:#f0b90b">Convert on Binance ↗</button></a>`;
 /* ---------- swap of the day: rank the majors (and USDT as cash) by strength today ---------- */
 const SOD = ['BTC','ETH','BNB','SOL','XRP','ADA','DOGE','AVAX','LINK','LTC','TRX','DOT','SUI','TON'];
 async function swapOfDay(){
@@ -343,7 +348,7 @@ async function swapOfDay(){
     const best = rows[0], coins = rows.filter(r=>!r.cash), worst = coins[coins.length-1];
     const held = from && from !== best.c && rows.find(r=>r.c===from);
     const pc = v => `<span class="${v>=0?'up':'down'}">${v>=0?'+':''}${v.toFixed(2)}%</span>`;
-    const go = (a,b) => `<button class="sodgo" data-f="${a}" data-t="${b}" style="margin-left:8px">Load ${a} → ${b}</button>`;
+    const go = (a,b) => `<span style="display:inline-flex;gap:8px;margin-left:8px"><button class="sodgo" data-f="${a}" data-t="${b}">Load ${a} → ${b}</button>${cvLink(a,b)}</span>`;
     let pick = best.cash
       ? `<div class="big" style="font-size:20px">${logo(worst.c,22)} ${worst.c} → ${logo('USDT',22)} USDT</div><div>Every major is weaker than holding cash today, so the strongest "coin" is <b>USDT</b>. The weakest is <b>${worst.c}</b> (${pc(worst.d24)} today, ${pc(worst.c7)} this week).${go(worst.c,'USDT')}</div>`
       : `<div class="big" style="font-size:20px">${logo(worst.c,22)} ${worst.c} → ${logo(best.c,22)} ${best.c}</div><div><b>${best.c}</b> is the strongest today (${pc(best.d24)}, week ${pc(best.c7)}${best.trend>0?', above its 20-day average':''}); <b>${worst.c}</b> is the weakest (${pc(worst.d24)}, week ${pc(worst.c7)}).${go(worst.c,best.c)}</div>`;

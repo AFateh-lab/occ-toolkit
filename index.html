@@ -8674,6 +8674,22 @@ function magnet(q){ if (!q) return '<span class="na">—</span>'; const L = q.su
      "balanced" with 0% of open interest mapped */
   if (!(L > 0) && !(S > 0)) return '<span class="neg" title="Nothing could be estimated for this coin: the open-interest history did not come back, or it has not changed enough to map. Re-scan later.">no data</span>';
   return S > L * 1.2 ? '<span class="pill bull">▲ UP · shorts</span>' : L > S * 1.2 ? '<span class="pill bear">▼ DOWN · longs</span>' : '<span class="na">balanced</span>'; }
+/* Easier side (2026-12-04, "which way is easier, long or short, since the market targets liquidations"). Price tends
+   to be pulled toward the nearest, biggest liquidation pile, so the side whose stops sit ABOVE price (shorts) is the
+   fuel for a move UP, which makes LONG the easier trade — and the reverse. Each 1% bin within 10% is weighted by
+   1 / distance, so $10M two percent away counts more than $10M nine percent away. Needs a 1.3× edge to call a side. */
+function easierSide(q, price){
+  if (!q || !q.bins) return null; let up = 0, dn = 0;
+  q.bins.forEach(b => { if (b.k >= 0 && b.k < 10) up += (b.S || 0) / (b.k + 1); else if (b.k < 0 && b.k >= -10) dn += (b.L || 0) / (-b.k); });
+  if (!(up > 0) && !(dn > 0)) return null;
+  const side = up > dn * 1.3 ? 'LONG' : dn > up * 1.3 ? 'SHORT' : 'NEITHER', ratio = side === 'LONG' ? up / (dn || 1e-9) : side === 'SHORT' ? dn / (up || 1e-9) : 1;
+  const tgt = side === 'LONG' ? q.topS : side === 'SHORT' ? q.topL : null, mid = tgt ? (tgt.lo + tgt.hi) / 2 : null;
+  const why = side === 'LONG' ? `More short liquidations sit just above price than long liquidations below. The market tends to run those stops first, so a move up is the easier path${mid ? `, first target ≈ ${fmtP(mid)} (${((mid / price - 1) * 100).toFixed(1)}%, ${money(tgt.S)})` : ''}.`
+    : side === 'SHORT' ? `More long liquidations sit just below price than short liquidations above. The market tends to run those stops first, so a move down is the easier path${mid ? `, first target ≈ ${fmtP(mid)} (${((mid / price - 1) * 100).toFixed(1)}%, ${money(tgt.L)})` : ''}.`
+    : 'Liquidations on both sides are about the same size and distance, so neither direction is clearly easier. Wait for one side to build up or for price to pick a direction.';
+  return { side, ratio, up, dn, mid, why };
+}
+const easyPill = e => !e ? '<span class="na">—</span>' : e.side === 'LONG' ? `<span class="pill bull" title="${e.why}">LONG easier ×${e.ratio.toFixed(1)}</span>` : e.side === 'SHORT' ? `<span class="pill bear" title="${e.why}">SHORT easier ×${e.ratio.toFixed(1)}</span>` : `<span class="na" title="${e.why}">neither</span>`;
 const pile = (b, price) => b ? `${fmtP((b.lo + b.hi) / 2)} <span class="na">${(((b.lo + b.hi) / 2 / price - 1) * 100).toFixed(0)}%</span> ${money(b.L || b.S)}` : '<span class="na">—</span>';
 function renderLiq(){
   const list = [...RESULTS].sort((a, b) => (b.liq ? b.liq.oiNow : -1) - (a.liq ? a.liq.oiNow : -1));
@@ -8681,7 +8697,7 @@ function renderLiq(){
     if (!q) return `<tr><td><b>${r.sym.replace(/USDT$/, '')}</b></td><td>${fmtP(r.price)}</td><td colspan="10" class="na">no Binance futures data</td></tr>`;
     return `<tr class="click${LIQSEL === r.sym ? ' sel' : ''}" data-s="${r.sym}"><td><b>${r.sym.replace(/USDT$/, '')}</b></td><td>${fmtP(r.price)}</td><td>${money(q.oiNow)}</td>
       ${[0.05, 0.1, 0.2].map(p => `<td class="neg">${money(q.sums[p].L)}</td><td class="pos">${money(q.sums[p].S)}</td>`).join('')}
-      <td>${magnet(q)}</td><td>${pile(q.topL, r.price)}</td><td>${pile(q.topS, r.price)}</td></tr>`; }).join('')
+      <td>${magnet(q)}<div style="margin-top:3px">${easyPill(easierSide(q, r.price))}</div></td><td>${pile(q.topL, r.price)}</td><td>${pile(q.topS, r.price)}</td></tr>`; }).join('')
     : '<tr><td colspan="12" class="na">No coins.</td></tr>';
 }
 $('liqRows').addEventListener('click', e => { const tr = e.target.closest('tr[data-s]'); if (!tr) return; LIQSEL = tr.dataset.s; renderLiq(); renderLiqDetail(); });
@@ -8700,10 +8716,12 @@ function renderLiqDetail(){
       <div class="stat"><div class="n neg">${money(q.sums[0.1].L)}</div><div class="l">long liqs within 10% below</div></div>
       <div class="stat"><div class="n pos">${money(q.sums[0.1].S)}</div><div class="l">short liqs within 10% above</div></div>
       <div class="stat"><div class="n">${magnet(q)}</div><div class="l">magnet (10%)</div></div>
+      <div class="stat"><div class="n">${easyPill(easierSide(q, r.price))}</div><div class="l">easier side (stops nearest price)</div></div>
       <div class="stat"><div class="n">${Math.round(Math.min(1, q.mapped) * 100)}%</div><div class="l">of open interest mapped</div></div>
     </div>
     <div class="chart"><svg viewBox="0 0 ${VW} ${VH}">${rows}<line x1="${X0 - 4}" x2="${VW - 10}" y1="${yNow}" y2="${yNow}" stroke="var(--warn)" stroke-width="1.5"/>
       <text x="${VW - 12}" y="${yNow - 4}" text-anchor="end" fill="var(--warn)" font-size="11" font-family="monospace">price ${fmtP(r.price)}</text></svg>
+      ${(e => e ? `<div class="banner" style="margin:8px 0"><b>${e.side === 'NEITHER' ? 'Neither side is easier' : e.side + ' is the easier side'}.</b> ${e.why} Liquidation piles are estimates from open interest, not real orders; use this as a lean, not an entry.</div>` : '')(easierSide(q, r.price))}
       <div class="legend"><span><i style="background:var(--long)"></i>short liquidations (price rising would trigger them)</span><span><i style="background:var(--short)"></i>long liquidations (price falling would trigger them)</span><span>1% price steps, ±20%</span></div></div>`;
 }
 

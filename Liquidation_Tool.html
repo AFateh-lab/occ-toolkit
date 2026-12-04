@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Liquidation Levels Tool</title>
+<style>
+  :root{--bg:#0e1117;--card:#161b22;--line:#2a313c;--txt:#e6edf3;--mut:#8b949e;--long:#2ea043;--short:#f85149;--acc:#d29922}
+  *{box-sizing:border-box}
+  body{margin:0;font-family:-apple-system,Segoe UI,Roboto,sans-serif;background:var(--bg);color:var(--txt);padding:20px}
+  h1{font-size:20px;margin:0 0 4px} .sub{color:var(--mut);font-size:13px;margin-bottom:18px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(340px,1fr));gap:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
+  .card h2{font-size:15px;margin:0 0 12px}
+  label{display:block;font-size:12px;color:var(--mut);margin:8px 0 4px}
+  input,select,button{width:100%;padding:8px 10px;border-radius:6px;border:1px solid var(--line);background:#0d1117;color:var(--txt);font-size:14px}
+  button{background:#238636;border:none;cursor:pointer;font-weight:600;margin-top:12px}
+  .row{display:flex;gap:8px}.row>*{flex:1}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}
+  th,td{padding:6px;border-bottom:1px solid var(--line);text-align:right}
+  th:first-child,td:first-child{text-align:left}
+  .long{color:var(--long)}.short{color:var(--short)}.acc{color:var(--acc)}
+  .big{font-size:26px;font-weight:700;margin:10px 0 2px}
+  .note{font-size:11px;color:var(--mut);margin-top:10px;line-height:1.5}
+  #ladder{margin-top:12px;font-family:ui-monospace,Menlo,monospace;font-size:12px}
+  .lv{display:flex;align-items:center;gap:8px;margin:2px 0}
+  .lv .p{width:110px;text-align:right}
+  .bar{height:12px;border-radius:3px}
+  .now{color:var(--acc);font-weight:700}
+  .srline{display:flex;align-items:center;gap:8px;margin:3px 0;font-size:11px}
+  .srline .p{width:110px;text-align:right;font-weight:700}
+  .srline .dash{flex:0 0 220px;border-top:2px dashed}
+  .feed{max-height:220px;overflow:auto;font-family:ui-monospace,Menlo,monospace;font-size:12px;margin-top:6px}
+  .feed div{display:flex;gap:10px;padding:2px 0;border-bottom:1px solid var(--line)}
+  .oi{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}.oi div{background:#0d1117;border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:12px}.oi b{display:block;font-size:16px}
+  .hit{color:#ffa657;font-weight:700}
+  .sup{color:#58a6ff}.res{color:#d2a8ff}.conf{color:var(--acc);font-weight:700}
+</style>
+</head>
+<body>
+<h1>Liquidation Levels Tool</h1>
+<div class="sub">Estimated liquidation zones (live Binance Futures data) + your own position's liquidation price.</div>
+
+<div class="grid">
+  <!-- MARKET LIQUIDATION MAP -->
+  <div class="card">
+    <h2>1 · Market liquidation zones</h2>
+    <div class="row">
+      <div><label>Symbol</label><input id="sym" value="BTC" list="coinlist" placeholder="BTC, XRP, SOL…"><datalist id="coinlist"></datalist></div>
+      <div><label>Swing lookback</label>
+        <select id="tf"><option value="1h">1h × 48</option><option value="4h" selected>4h × 42 (7d)</option><option value="1d">1d × 30</option></select></div>
+    </div>
+    <button id="load">Load live data</button>
+    <div id="mkt"></div>
+    <div id="dirbox"></div>
+    <div id="ladder"></div>
+    <div id="oibox"></div>
+    <div id="crowdbox"></div>
+    <div id="wallbox"></div>
+    <div id="srbox"></div>
+    <h2 style="margin-top:16px">Live liquidations <span id="livestat" style="font-size:11px;color:var(--mut);font-weight:400"></span></h2>
+    <div id="livesum" class="note" style="margin-top:0"></div><div id="feed" class="feed"></div>
+    <div class="note">Live liquidations: Binance's public forced-liquidation stream for this coin, recorded while this page is open and kept 24 h in this browser (Binance publishes no past liquidations without an account). A ladder bar that real liquidations have already hit is marked ✓ — that cluster has been partly cleared. The stream sends at most one liquidation per coin per second, so it shows where they hit, not every one.</div>
+    <div class="note">Who is crowded: Binance's top-trader long/short position ratio (last hour vs 24 h ago) and the funding rate (last vs its 7-day average). A crowded, paying side is the likelier one to be liquidated, so its clusters are the likelier target.</div>
+    <div class="note">Order-book walls: the 1,000 best bids and asks on Binance futures, summed in small steps. Summed in 0.05% steps, a step holding 3× the typical one is a wall and the six biggest are listed; one that falls on a ladder bar is marked ▮ there. A bid wall above long liquidations can absorb a drop into them; walls can also be pulled. The book only reaches about 1–2% from the price on big coins, so walls further out are not seen.</div>
+    <div class="note">Open interest change: Binance's 5-minute open-interest history. Rising while price moves toward a cluster = fresh leverage piling in, the cluster grows. A sharp fall = positions were just closed or liquidated, the cluster is likely spent.</div>
+    <div class="note">Support / resistance: the OCC Toolkit's own level finder (SRLEVELS) on the same coin and timeframe, 300 candles: swing highs and lows that price turned at two or more times, merged when within half an ATR. A liquidation cluster within a quarter ATR of a level (at least one 0.25% ladder step) is marked ★: stops and liquidations stacked on a level are the strongest magnets, and a break through it can cascade.</div>
+    <div class="note">Method: takes recent swing highs/lows and volume-weighted entries, then projects where 10x / 25x / 50x / 100x longs and shorts opened there get liquidated. Clusters where many levels overlap are likely liquidity magnets. Estimates only. Exchanges don't publish real positions.</div>
+  </div>
+
+  <!-- PERSONAL CALCULATOR -->
+  <div class="card">
+    <h2>2 · My position liquidation price</h2>
+    <div class="row">
+      <div><label>Side</label><select id="side"><option value="long">Long</option><option value="short">Short</option></select></div>
+      <div><label>Leverage (x)</label><input id="lev" type="number" value="20" min="1"></div>
+    </div>
+    <div class="row">
+      <div><label>Entry price</label><input id="entry" type="number" value="100000"></div>
+      <div><label>Maint. margin rate %</label><input id="mmr" type="number" value="0.5" step="0.1"></div>
+    </div>
+    <label>Position size (USDT, optional)</label><input id="size" type="number" value="1000">
+    <button id="calc">Calculate</button>
+    <div id="res"></div>
+    <div class="note">Isolated-margin formula: Long ≈ Entry × (1 − 1/Lev + MMR), Short ≈ Entry × (1 + 1/Lev − MMR). In cross margin, liquidation is further away because your whole balance backs the position. Check your exchange's position screen for the exact value.</div>
+  </div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const fmt=n=>n>=100?n.toLocaleString(undefined,{maximumFractionDigits:1}):n.toPrecision(5);
+const LEVS=[10,25,50,100], MMR=0.005;
+let SYMS=null;
+async function allSyms(){ if(SYMS) return SYMS;
+  const j=await fetch('https://fapi.binance.com/fapi/v1/exchangeInfo').then(r=>r.json());
+  SYMS=j.symbols.filter(x=>x.quoteAsset==='USDT'&&x.contractType==='PERPETUAL'&&x.status==='TRADING').map(x=>x.symbol);
+  $('coinlist').innerHTML=SYMS.map(x=>`<option value="${x.replace(/USDT$/,'')}">`).join(''); return SYMS; }
+/* 'xrp', 'XRP/USDT', 'xrpp', 'XRPUSDT' -> 'XRPUSDT' */
+async function fixSym(raw){
+  let c=raw.toUpperCase().replace(/[^A-Z0-9]/g,'').replace(/(USDT|USDC|USD|PERP)+$/,'');
+  const L=await allSyms().catch(()=>null); if(!L) return c+'USDT';
+  if(L.includes(c+'USDT')) return c+'USDT';
+  const dd=c.replace(/(.)\1+$/,'$1'); if(L.includes(dd+'USDT')) return dd+'USDT';          /* doubled last letter: XRPP */
+  const near=L.find(x=>x.startsWith(c))||L.find(x=>x.startsWith(c.slice(0,-1)+'')&&c.length>2&&x.replace(/USDT$/,'').length===c.length-1);
+  return near||c+'USDT'; }
+allSyms().catch(()=>{});
+const liqLong=(e,l,m=MMR)=>e*(1-1/l+m), liqShort=(e,l,m=MMR)=>e*(1+1/l-m);
+/* support / resistance: SRLEVELS and nearLevel copied unchanged from OCC_Toolkit_Power_v4.html */
+function SRLEVELS(k,w,atrVal){
+  const piv=[];
+  for(let i=w;i<k.length-w;i++){let H=true,L=true;
+    for(let m=i-w;m<=i+w;m++){if(m===i)continue;
+      if(k[m].h>=k[i].h)H=false;if(k[m].l<=k[i].l)L=false}
+    if(H)piv.push(k[i].h);if(L)piv.push(k[i].l)}
+  const lv=[];
+  piv.forEach(pp=>{const hit=lv.find(l=>Math.abs(l.p-pp)<=atrVal*0.5);
+    if(hit){hit.p=(hit.p*hit.n+pp)/(hit.n+1);hit.n++}else lv.push({p:pp,n:1})});
+  return lv.filter(l=>l.n>=2).sort((a,b)=>a.p-b.p);
+}
+function nearLevel(px,levels,atrVal){
+  let best=null;
+  levels.forEach(l=>{const d=Math.abs(px-l.p);
+    if(d<=atrVal*0.75&&(!best||d<best.d))best={p:l.p,n:l.n,d}});
+  return best;
+}
+/* 14-bar ATR (Wilder) on {h,l,c} candles */
+function atr14(K){ const tr=K.map((c,i)=>i?Math.max(c.h-c.l,Math.abs(c.h-K[i-1].c),Math.abs(c.l-K[i-1].c)):c.h-c.l);
+  if(tr.length<15) return tr.reduce((a,b)=>a+b,0)/Math.max(1,tr.length);
+  let a=tr.slice(1,15).reduce((x,y)=>x+y,0)/14; for(let i=15;i<tr.length;i++) a=(a*13+tr[i])/14; return a; }
+
+$('calc').onclick=()=>{
+  const e=+$('entry').value,l=+$('lev').value,m=+$('mmr').value/100,s=$('side').value,sz=+$('size').value;
+  if(!e||!l){return}
+  const liq=s==='long'?liqLong(e,l,m):liqShort(e,l,m);
+  const dist=Math.abs(liq-e)/e*100;
+  $('res').innerHTML=`<div class="big ${s}">${fmt(liq)}</div>
+   <div>Liquidation is <b>${dist.toFixed(2)}%</b> ${s==='long'?'below':'above'} entry</div>
+   ${sz?`<div class="note">Margin used: ${fmt(sz/l)} USDT · max loss ≈ that margin</div>`:''}`;
+};
+$('calc').click();
+
+$('load').onclick=async()=>{
+  const sym=await fixSym($('sym').value), tf=$('tf').value; $('sym').value=sym.replace(/USDT$/,'');
+  const n={ '1h':48,'4h':42,'1d':30 }[tf];
+  $('mkt').innerHTML='<div class="note">Loading…</div>';$('ladder').innerHTML='';
+  try{
+    const base='https://fapi.binance.com/fapi/v1/';
+    const [kAll,p,oi]=await Promise.all([
+      fetch(`${base}klines?symbol=${sym}&interval=${tf}&limit=300`).then(r=>r.json()),
+      fetch(`${base}premiumIndex?symbol=${sym}`).then(r=>r.json()),
+      fetch(`${base}openInterest?symbol=${sym}`).then(r=>r.json())
+    ]);
+    if(!Array.isArray(kAll)) throw new Error(kAll.msg||'Bad symbol');
+    const k=kAll.slice(-n);   /* liquidation estimate: the same last n candles as before */
+    const price=+p.markPrice;
+    /* support / resistance on the closed candles of the same timeframe */
+    const KC=kAll.slice(0,-1).map(c=>({h:+c[2],l:+c[3],c:+c[4]})), ATR=atr14(KC)||price*0.004;
+    const ON=Math.max(ATR*0.25,price*0.0025);   /* "on a level": within a quarter ATR, or one ladder step if that is wider */
+    const SR=SRLEVELS(KC,5,ATR).filter(l=>Math.abs(l.p-price)/price<0.12).map(l=>({...l,kind:l.p<price?'S':'R'}));
+    const srTag=px=>{ const L=nearLevel(px,SR,ON/0.75); return L?`<span class="conf" title="within a quarter ATR (or one 0.25% step) of a level">★ on ${L.p<price?'support':'resistance'} ${fmt(L.p)} (${L.n}×)</span>`:'<span style="color:var(--mut)">–</span>'; };
+    // weighted entry points: each candle's typical price, weighted by volume
+    const entries=k.map(c=>({px:(+c[2]+ +c[3]+ +c[4])/3,w:+c[5]}));
+    // add swing extremes with extra weight
+    const hi=Math.max(...k.map(c=>+c[2])), lo=Math.min(...k.map(c=>+c[3]));
+    const maxW=Math.max(...entries.map(e=>e.w));
+    entries.push({px:hi,w:maxW*2},{px:lo,w:maxW*2});
+    // bucket liquidations
+    const step=price*0.0025, buckets={};
+    for(const e of entries) for(const L of LEVS){
+      const wl=e.w/L**0.5; // fewer traders at very high leverage
+      const lL=liqLong(e.px,L), lS=liqShort(e.px,L);
+      if(lL<price){const b=Math.round(lL/step);(buckets[b]??={l:0,s:0}).l+=wl}
+      if(lS>price){const b=Math.round(lS/step);(buckets[b]??={l:0,s:0}).s+=wl}
+    }
+    const rows=Object.entries(buckets).map(([b,v])=>({px:b*step,...v}))
+      .filter(r=>Math.abs(r.px-price)/price<0.12).sort((a,b)=>b.px-a.px);
+    const mx=Math.max(...rows.map(r=>r.l+r.s));
+    const topS=rows.filter(r=>r.s).sort((a,b)=>b.s-a.s).slice(0,3);
+    const topL=rows.filter(r=>r.l).sort((a,b)=>b.l-a.l).slice(0,3);
+    $('mkt').innerHTML=`<div class="big acc">${fmt(price)}</div>
+      <div class="note" style="margin-top:0">Mark price · Open interest ${(+oi.openInterest).toLocaleString()} ${sym.replace('USDT','')} · Funding ${(p.lastFundingRate*100).toFixed(4)}%</div>
+      <table><tr><th>Biggest clusters</th><th>Price</th><th>Distance</th><th>S/R</th></tr>
+      ${topS.map(r=>`<tr><td class="short">Short liqs (above)</td><td>${fmt(r.px)}</td><td>+${((r.px/price-1)*100).toFixed(2)}%</td><td>${srTag(r.px)}</td></tr>`).join('')}
+      ${topL.map(r=>`<tr><td class="long">Long liqs (below)</td><td>${fmt(r.px)}</td><td>${((r.px/price-1)*100).toFixed(2)}%</td><td>${srTag(r.px)}</td></tr>`).join('')}
+      </table>`;
+    let html='',placed=false; const srLeft=SR.slice().sort((a,b)=>b.p-a.p);
+    const srLine=l=>`<div class="srline ${l.kind==='S'?'sup':'res'}"><span class="p">${fmt(l.p)}</span><span class="dash"></span>${l.kind==='S'?'Support':'Resistance'} · ${l.n} touches</div>`;
+    for(const r of rows){
+      while(srLeft.length&&srLeft[0].p>=r.px){ const l=srLeft.shift(); if(!placed&&l.p<price){html+=`<div class="lv now"><span class="p">${fmt(price)}</span>◀ current price</div>`;placed=true} html+=srLine(l); }
+      if(!placed&&r.px<price){html+=`<div class="lv now"><span class="p">${fmt(price)}</span>◀ current price</div>`;placed=true}
+      const tot=r.l+r.s, w=Math.max(2,tot/mx*220), col=r.s?'var(--short)':'var(--long)';
+      const on=nearLevel(r.px,SR,ON/0.75);
+      html+=`<div class="lv" data-px="${r.px}"><span class="p">${fmt(r.px)}</span><span class="bar" style="width:${w}px;background:${col};opacity:${.35+.65*tot/mx}"></span>${on?'<span class="conf" title="on a support/resistance level">★</span>':''}</div>`;
+    }
+    srLeft.forEach(l=>{ if(!placed&&l.p<price){html+=`<div class="lv now"><span class="p">${fmt(price)}</span>◀ current price</div>`;placed=true} html+=srLine(l); });
+    $('ladder').innerHTML=html;
+    DIR={}; WK={};
+    { const big=mx*0.5, up=rows.filter(r=>r.px>price&&r.s>=big&&r.px/price-1<=0.03).sort((a,b)=>a.px-b.px)[0], dn=rows.filter(r=>r.px<price&&r.l>=big&&1-r.px/price<=0.03).sort((a,b)=>b.px-a.px)[0];
+      HUNT={up:up&&{px:up.px,d:(up.px/price-1)*100}, dn:dn&&{px:dn.px,d:(1-dn.px/price)*100}}; }
+    { const cl=KC.map(c=>c.c), ema=p=>cl.reduce((e,v,i)=>i?e+(v-e)*2/(p+1):v,0), e20=ema(20), e50=ema(50);
+      WK.trend=price>e50&&e20>e50?1:price<e50&&e20<e50?-1:0; WK.stretch=(price-e20)/ATR;
+      dirVote('trend', price>e50&&e20>e50?1:price<e50&&e20<e50?-1:0, price>e50&&e20>e50?'Price above EMA 50 and EMA 20 above EMA 50: uptrend':price<e50&&e20<e50?'Price below EMA 50 and EMA 20 below EMA 50: downtrend':'EMAs mixed: no trend'); }
+    { const W=r=>Math.abs(r.px-price)/price<=0.05, up=rows.filter(W).reduce((a,r)=>a+r.s,0), dn=rows.filter(W).reduce((a,r)=>a+r.l,0), q=up/(dn||1);
+      dirVote('magnet', q>=1.3?1:q<=1/1.3?-1:0, `Within 5%: short liquidations above ${(up/(up+dn||1)*100).toFixed(0)}% vs long liquidations below ${(dn/(up+dn||1)*100).toFixed(0)}%`+(q>=1.3?' — price tends to be pulled up toward them':q<=1/1.3?' — price tends to be pulled down toward them':' — balanced')); }
+    { const r=SR.filter(l=>l.kind==='R').sort((a,b)=>a.p-b.p)[0], s2=SR.filter(l=>l.kind==='S').sort((a,b)=>b.p-a.p)[0];
+      const ru=r?(r.p/price-1)*100:12, sd=s2?(1-s2.p/price)*100:12;
+      dirVote('room', ru>=1.5*sd?1:sd>=1.5*ru?-1:0, `Next resistance ${r?'+'+ru.toFixed(2)+'%':'none within 12%'}, next support ${s2?'−'+sd.toFixed(2)+'%':'none within 12%'}`+(ru>=1.5*sd?': more room up':sd>=1.5*ru?': more room down':': similar room')); }
+    LIVE_PRICE=price; LIVE_STEP=step; liveStart(sym); oiPaint(sym,price,rows); crowdPaint(sym); wallPaint(sym,price,step);
+    const onLv=l=>rows.filter(r=>Math.abs(r.px-l.p)<=ON).reduce((a,r)=>a+(l.kind==='S'?r.l:r.s),0);
+    const near=(kind,dir)=>SR.filter(l=>l.kind===kind).sort((a,b)=>dir*(a.p-b.p)).slice(0,3);
+    const lvRow=l=>{ const w=onLv(l), pct=mx?w/mx:0; return `<tr><td class="${l.kind==='S'?'sup':'res'}">${l.kind==='S'?'Support':'Resistance'} · ${l.n}×</td><td>${fmt(l.p)}</td><td>${((l.p/price-1)*100).toFixed(2)}%</td><td>${w?`<span class="${l.kind==='S'?'long':'short'}">${l.kind==='S'?'long':'short'} liqs ${pct>=0.5?'<b>heavy</b>':pct>=0.2?'medium':'light'}</span>`:'<span style="color:var(--mut)">none</span>'}</td></tr>`; };
+    const R1=near('R',1), S1=near('S',-1);
+    $('srbox').innerHTML=SR.length?`<table><tr><th>Support / resistance</th><th>Price</th><th>Distance</th><th>Liquidations on it</th></tr>${R1.slice().reverse().map(lvRow).join('')}${S1.map(lvRow).join('')}</table>`
+      :'<div class="note">No support or resistance level within 12% on this timeframe.</div>';
+  }catch(err){$('mkt').innerHTML=`<div class="short">Error: ${err.message}. Check the coin name (e.g. XRP, ETH, SOL) or your connection.</div>`}
+};
+/* ---- 1 · live liquidations (wss forceOrder) — kept 24 h per coin in localStorage ---- */
+let WS=null, LIVE_SYM='', LIVE_PRICE=0, LIVE_STEP=0;
+const LKEY=s=>'liq_live_'+s;
+const liveLoad=s=>{ try{ const a=JSON.parse(localStorage.getItem(LKEY(s))||'[]'); return a.filter(x=>x.t>Date.now()-864e5); }catch(e){ return []; } };
+const liveSave=(s,a)=>{ try{ localStorage.setItem(LKEY(s),JSON.stringify(a.slice(-2000))); }catch(e){} };
+function livePaint(){
+  const a=liveLoad(LIVE_SYM), usd=x=>x.q*x.p;
+  const L=a.filter(x=>x.side==='LONG'), S=a.filter(x=>x.side==='SHORT'), sum=v=>v.reduce((t,x)=>t+usd(x),0);
+  const h1=a.filter(x=>x.t>Date.now()-36e5);
+  const m=v=>'$'+(v>=1e6?(v/1e6).toFixed(2)+'M':v>=1e3?(v/1e3).toFixed(1)+'K':v.toFixed(0));
+  $('livesum').innerHTML=a.length?`Recorded ${a.length} since ${new Date(Math.min(...a.map(x=>x.t))).toLocaleTimeString()} · <span class="long">longs liquidated ${m(sum(L))}</span> · <span class="short">shorts liquidated ${m(sum(S))}</span> · last hour ${m(sum(h1))}`
+    :'Nothing recorded yet for this coin. Leave the page open: liquidations appear here as they happen.';
+  $('feed').innerHTML=a.slice().reverse().slice(0,60).map(x=>`<div><span style="color:var(--mut)">${new Date(x.t).toLocaleTimeString()}</span><span class="${x.side==='LONG'?'long':'short'}">${x.side} liq</span><span>${fmt(x.p)}</span><span style="color:var(--mut)">${m(usd(x))}</span></div>`).join('');
+  /* mark the ladder bars real liquidations have already reached */
+  if(LIVE_STEP) document.querySelectorAll('#ladder .lv[data-px]').forEach(el=>{ const px=+el.dataset.px;
+    const n=a.filter(x=>Math.abs(x.p-px)<=LIVE_STEP/2).length, mk=el.querySelector('.hit');
+    if(n&&!mk) el.insertAdjacentHTML('beforeend',`<span class="hit" title="${n} real liquidation(s) recorded at this price">✓ ${n}</span>`);
+    else if(mk&&n) mk.textContent='✓ '+n; });
+}
+function liveStart(sym){
+  if(LIVE_SYM===sym&&WS&&WS.readyState<2){ livePaint(); return; }
+  if(WS){ try{ WS.onclose=null; WS.close(); }catch(e){} }
+  LIVE_SYM=sym; livePaint();
+  const open=()=>{ WS=new WebSocket('wss://fstream.binance.com/ws/'+sym.toLowerCase()+'@forceOrder');
+    WS.onopen=()=>{ $('livestat').textContent='· connected'; };
+    WS.onmessage=e=>{ try{ const o=JSON.parse(e.data).o; if(!o||o.s!==LIVE_SYM) return;
+      /* a SELL order closes a long: the long was liquidated */
+      const a=liveLoad(sym); a.push({t:+o.T||Date.now(),side:o.S==='SELL'?'LONG':'SHORT',p:+(o.ap||o.p),q:+(o.z||o.q)}); liveSave(sym,a); livePaint(); }catch(err){} };
+    WS.onclose=()=>{ $('livestat').textContent='· reconnecting…'; if(LIVE_SYM===sym) setTimeout(()=>{ if(LIVE_SYM===sym) open(); },5000); };
+    WS.onerror=()=>{ $('livestat').textContent='· connection error, retrying'; }; };
+  open();
+}
+setInterval(()=>{ if(LIVE_SYM) livePaint(); },30000);   /* rolls the 24 h window and the last-hour total */
+
+/* ---- 3 · who is crowded: top traders' long/short and the funding trend ---- */
+async function crowdPaint(sym){
+  try{
+    const [ls,fr]=await Promise.all([
+      fetch(`https://fapi.binance.com/futures/data/topLongShortPositionRatio?symbol=${sym}&period=1h&limit=25`).then(r=>r.json()),
+      fetch(`https://fapi.binance.com/fapi/v1/fundingRate?symbol=${sym}&limit=21`).then(r=>r.json())]);
+    if(!Array.isArray(ls)||!ls.length||!Array.isArray(fr)||!fr.length) throw new Error('no data');
+    const lNow=+ls[ls.length-1].longAccount, lThen=+ls[0].longAccount;
+    const f=fr.map(x=>+x.fundingRate), fNow=f[f.length-1], fAvg=f.reduce((a,b)=>a+b,0)/f.length;
+    /* "paying" means funding at or above Binance's normal 0.01% per 8 h (or below zero for shorts) */
+    const BASE=0.0001;
+    let side=0; if(lNow>=0.6&&fNow>=BASE) side=1; else if(lNow<=0.4&&fNow<0) side=-1; else if(fNow>=3*BASE) side=1; else if(fNow<=-BASE) side=-1;
+    const lean=lNow>=0.6?'Top traders lean long ('+(lNow*100).toFixed(0)+'%), but funding is '+(fNow<BASE?'below its normal 0.01%':'normal')+', so longs are not paying up to stay in: a mild tilt toward the long clusters below, no more.'
+      :lNow<=0.4?'Top traders lean short ('+(lNow*100).toFixed(0)+'%), but shorts are not paying funding: a mild tilt toward the short clusters above, no more.':'';
+    const read=side>0?'<b class="long">Longs are crowded</b> and paying funding: the <b>long-liquidation clusters below</b> are the likelier target.'
+      :side<0?'<b class="short">Shorts are crowded</b> and paying funding: the <b>short-liquidation clusters above</b> are the likelier target.'
+      :(lean||'Neither side is clearly crowded: no tilt toward either set of clusters.');
+    WK.fund=fNow;
+    dirVote('crowd', -side, side>0?'Longs crowded and paying funding: a flush down is likelier':side<0?'Shorts crowded and paying funding: a squeeze up is likelier':'Neither side clearly crowded');
+    $('crowdbox').innerHTML=`<h2 style="margin:14px 0 0">Who is crowded</h2><div class="oi">
+      <div>Top traders long<b class="${lNow>=0.5?'long':'short'}">${(lNow*100).toFixed(1)}%</b><span style="color:var(--mut)">24 h ago ${(lThen*100).toFixed(1)}%</span></div>
+      <div>Funding now<b class="${fNow>=0?'long':'short'}">${(fNow*100).toFixed(4)}%</b><span style="color:var(--mut)">${fNow>0?'longs pay':'shorts pay'}</span></div>
+      <div>Funding 7-day avg<b>${(fAvg*100).toFixed(4)}%</b><span style="color:var(--mut)">${fNow>fAvg?'rising':'falling'}</span></div></div>
+      <div class="note" style="margin-top:6px">${read}</div>`;
+  }catch(e){ $('crowdbox').innerHTML=`<div class="note">Crowding data unavailable: ${e.message}</div>`; }
+}
+/* ---- 4 · order-book walls near the clusters ---- */
+async function wallPaint(sym,price,step){
+  try{
+    const d=await fetch(`https://fapi.binance.com/fapi/v1/depth?symbol=${sym}&limit=1000`).then(r=>r.json());
+    if(!d||!Array.isArray(d.bids)) throw new Error(d&&d.msg||'no book');
+    step=price*0.0005;   /* walls are found in 0.05% steps: the visible book is too short for the ladder's 0.25% */
+    const B={}; const add=(arr,kind)=>arr.forEach(([p,q])=>{ const b=Math.round(+p/step); (B[b]??={bid:0,ask:0})[kind]+=(+p)*(+q); });
+    add(d.bids,'bid'); add(d.asks,'ask');
+    const vals=Object.values(B).map(x=>x.bid+x.ask).sort((a,b)=>a-b), med=vals[Math.floor(vals.length/2)]||0;
+    const walls=Object.entries(B).map(([b,v])=>({px:b*step,bid:v.bid,ask:v.ask,tot:v.bid+v.ask})).filter(w=>med&&w.tot>=3*med).sort((a,b)=>b.tot-a.tot).slice(0,6).sort((a,b)=>b.px-a.px);   /* the six biggest, by price */
+    const m=v=>'$'+(v>=1e6?(v/1e6).toFixed(2)+'M':(v/1e3).toFixed(0)+'K');
+    { const bid=d.bids.reduce((a,[p,q])=>a+p*q,0), ask=d.asks.reduce((a,[p,q])=>a+p*q,0), q=bid/(ask||1);
+      WK.bid=bid; WK.ask=ask;
+      dirVote('walls', q>=1.25?1:q<=0.8?-1:0, `Visible book: bids ${m(bid)} vs asks ${m(ask)}`+(q>=1.25?' — more buyers':q<=0.8?' — more sellers':' — balanced')); }
+    const lo=Math.min(...d.bids.map(x=>+x[0])), hi=Math.max(...d.asks.map(x=>+x[0]));
+    const lstep=price*0.0025; document.querySelectorAll('#ladder .lv[data-px]').forEach(el=>{ const px=+el.dataset.px, w=walls.find(x=>Math.abs(x.px-px)<=lstep/2);
+      const mk=el.querySelector('.wall'); if(mk) mk.remove();
+      if(w) el.insertAdjacentHTML('beforeend',`<span class="wall" style="color:${w.bid>=w.ask?'#58a6ff':'#d2a8ff'}" title="${w.bid>=w.ask?'bid':'ask'} wall ${m(w.tot)}">▮ ${w.bid>=w.ask?'bid':'ask'} ${m(w.tot)}</span>`); });
+    $('wallbox').innerHTML=`<h2 style="margin:14px 0 0">Order-book walls</h2>`+(walls.length
+      ?`<table><tr><th>Wall</th><th>Price</th><th>Distance</th><th>Size</th></tr>${walls.map(w=>`<tr><td style="color:${w.bid>=w.ask?'#58a6ff':'#d2a8ff'}">${w.bid>=w.ask?'Bid wall (buyers)':'Ask wall (sellers)'}</td><td>${fmt(w.px)}</td><td>${((w.px/price-1)*100).toFixed(2)}%</td><td>${m(w.tot)}</td></tr>`).join('')}</table>`
+      :'<div class="note" style="margin-top:4px">No wall of 3× the typical step in the visible book.</div>')
+      +`<div class="note" style="margin-top:4px">Book seen from ${fmt(lo)} to ${fmt(hi)} (${((lo/price-1)*100).toFixed(2)}% to +${((hi/price-1)*100).toFixed(2)}%).</div>`;
+  }catch(e){ $('wallbox').innerHTML=`<div class="note">Order book unavailable: ${e.message}</div>`; }
+}
+/* ---- 2 · open interest change from Binance's 5-minute history ---- */
+async function oiPaint(sym,price,rows){
+  try{
+    const h=await fetch(`https://fapi.binance.com/futures/data/openInterestHist?symbol=${sym}&period=5m&limit=289`).then(r=>r.json());
+    if(!Array.isArray(h)||h.length<13) throw new Error('no history');
+    const v=h.map(x=>+x.sumOpenInterest), now=v[v.length-1];
+    const ch=n=>v.length>n?(now/v[v.length-1-n]-1)*100:null;
+    const c1=ch(12), c4=ch(48), c24=ch(288);
+    const px=h.map(x=>+x.sumOpenInterestValue/+x.sumOpenInterest), p4=px.length>48?(px[px.length-1]/px[px.length-49]-1)*100:null;
+    WK.c1=c1; WK.c4=c4; WK.p4=p4;
+    if(c4!=null&&p4!=null) dirVote('oi', c4>=1&&p4>=0.3?1:c4>=1&&p4<=-0.3?-1:0,
+      `4 h: OI ${c4>=0?'+':''}${c4.toFixed(2)}%, price ${p4>=0?'+':''}${p4.toFixed(2)}%`+(c4>=1&&p4>=0.3?' — new longs are pushing it up':c4>=1&&p4<=-0.3?' — new shorts are pushing it down':' — no fresh push either way'));
+    const cell=(l,c)=>`<div>${l}<b class="${c==null?'':c>=0?'long':'short'}">${c==null?'–':(c>=0?'+':'')+c.toFixed(2)+'%'}</b></div>`;
+    const read=c4==null?'':c4>=2?'Open interest is <b>rising</b>: fresh leverage is piling in, so the clusters are growing.'
+      :c4<=-3?'Open interest <b>fell sharply</b>: positions were just closed or liquidated, so nearby clusters are likely partly spent.'
+      :'Open interest is roughly flat: the clusters are about as loaded as the estimate shows.';
+    $('oibox').innerHTML=`<h2 style="margin:14px 0 0">Open interest change</h2><div class="oi">${cell('1 h',c1)}${cell('4 h',c4)}${cell('24 h',c24)}</div><div class="note" style="margin-top:6px">${read}</div>`;
+  }catch(e){ $('oibox').innerHTML=`<div class="note">Open interest history unavailable: ${e.message}</div>`; }
+}
+/* ---- direction now: each reading casts a vote, + = long side easier, - = short side easier ---- */
+let DIR={}, HUNT=null, WK={};
+function dirVote(k,v,why){ DIR[k]={v,why}; dirPaint(); }
+function wickMeter(){
+  const t=WK.trend; if(!t) return '<div class="note" style="margin-top:6px">Wick risk is read inside a trend; there is no clear trend right now.</div>';
+  const up=t<0, items=[];   /* in a downtrend the sudden correction is UP (hits shorts); in an uptrend it is DOWN (hits longs) */
+  const cl=up?HUNT&&HUNT.up:HUNT&&HUNT.dn;
+  items.push([cl?2:0, cl?`Heavy ${up?'short':'long'} liquidations ${cl.d.toFixed(2)}% ${up?'above':'below'} at ${fmt(cl.px)} — the wick target`:`No heavy ${up?'short':'long'}-liquidation cluster within 3% ${up?'above':'below'}`]);
+  const st=WK.stretch??0, over=up?-st:st;
+  items.push([over>=2?1:0, `Price is ${Math.abs(st).toFixed(1)} ATR ${st<0?'below':'above'} EMA 20`+(over>=2?' — stretched, a snap-back is likely':' — not stretched')]);
+  if(WK.c1!=null){ const build=(WK.c1>=1.5||WK.c4>=3)&&Math.abs(WK.p4??0)<1;
+    items.push([build?1:0, `OI 1 h ${WK.c1>=0?'+':''}${WK.c1.toFixed(2)}%, 4 h ${WK.c4>=0?'+':''}${(WK.c4??0).toFixed(2)}%`+(build?' — leverage piling up while price stalls':' — no unusual build-up')]); }
+  if(WK.fund!=null){ const f=WK.fund*100, crowd=up?f<0:f>=0.03;
+    items.push([crowd?1:0, `Funding ${f.toFixed(4)}%`+(crowd?(up?' — shorts are paying: crowded with the trend':' — longs paying a lot: crowded with the trend'):' — trend side not paying extra')]); }
+  if(WK.bid!=null){ const thin=up?WK.ask<WK.bid*0.8:WK.bid<WK.ask*0.8;
+    items.push([thin?1:0, `${up?'Asks above':'Bids below'} ${thin?'are thin':'are not thin'} vs the other side — `+(thin?'little stands in the way of a wick':'some resistance to a wick')]); }
+  const sc=items.reduce((a,x)=>a+x[0],0), lvl=sc>=4?['HIGH','short']:sc>=2?['MEDIUM','warnc']:['LOW','long'];
+  return `<h2 style="margin:14px 0 0">Wick risk inside the ${up?'downtrend':'uptrend'} <span style="font-size:12px;color:var(--mut);font-weight:400">a sudden ${up?'spike UP':'drop DOWN'} against the trend</span></h2>
+    <div class="big" style="font-size:20px;color:${sc>=4?'var(--short)':sc>=2?'#f59e0b':'var(--long)'}">${lvl[0]} (${sc}/6)</div>
+    <table><tr><th>Sign</th><th>Why</th></tr>${items.map(x=>`<tr><td>${x[0]?'<b style="color:#f59e0b">⚠ +'+x[0]+'</b>':'<span style="color:var(--mut)">–</span>'}</td><td>${x[1]}</td></tr>`).join('')}</table>
+    <div class="note" style="margin-top:4px">${sc>=2?`Before entering ${up?'short':'long'}, wait for the wick${cl?' toward '+fmt(cl.px):''} or put the stop beyond it.`:`A sudden counter-move is less likely now; the trend side is cleaner.`}</div>`;
+}
+function huntNote(score){
+  if(!HUNT) return '';
+  const u=HUNT.up, d=HUNT.dn, warn=(t)=>`<div class="banner" style="margin-top:8px;border-left:3px solid var(--warn,#f59e0b);padding:8px 10px;background:#1c1810">⚠ <b>Stop-hunt risk:</b> ${t}</div>`;
+  if(score<=-2&&u) return warn(`the side is short, but a heavy cluster of <b>short liquidations sits ${u.d.toFixed(2)}% above at ${fmt(u.px)}</b>. A quick wick up to it can liquidate shorts before the drop continues. Keep a short's stop beyond ${fmt(u.px)}, or wait for that spike before entering.`);
+  if(score>=2&&d) return warn(`the side is long, but a heavy cluster of <b>long liquidations sits ${d.d.toFixed(2)}% below at ${fmt(d.px)}</b>. A quick wick down to it can liquidate longs before the rise continues. Keep a long's stop beyond ${fmt(d.px)}, or wait for that dip before entering.`);
+  if(u||d) return warn(`heavy clusters within 3%: ${u?`shorts at ${fmt(u.px)} (+${u.d.toFixed(2)}%)`:''}${u&&d?' and ':''}${d?`longs at ${fmt(d.px)} (−${d.d.toFixed(2)}%)`:''}. Sudden wicks to either are possible.`);
+  return '<div class="note" style="margin-top:6px">No heavy liquidation cluster within 3%: a sudden stop-hunt wick is less likely right now.</div>';
+}
+function dirPaint(){
+  const names={trend:'Trend',magnet:'Liquidation pull',room:'Room to S/R',crowd:'Crowding',oi:'Open interest',walls:'Order book'};
+  const list=Object.entries(DIR), score=list.reduce((a,[,x])=>a+x.v,0), n=list.length;
+  const verdict=score>=2?['long','LONG is easier']:score<=-2?['short','SHORT is easier']:['','No clear side — wait'];
+  const strong=Math.abs(score)>=4?' (strong)':'';
+  $('dirbox').innerHTML=`<h2 style="margin:14px 0 0">Direction now</h2>
+    <div class="big ${verdict[0]}" style="font-size:22px">${verdict[1]}${verdict[0]?strong:''}</div>
+    <div class="note" style="margin-top:0">Score ${score>0?'+':''}${score} from ${n} of 6 readings · +2 or more = long, −2 or less = short</div>
+    <table><tr><th>Reading</th><th>Vote</th><th>Why</th></tr>${list.map(([k,x])=>`<tr><td>${names[k]}</td><td class="${x.v>0?'long':x.v<0?'short':''}">${x.v>0?'▲ long':x.v<0?'▼ short':'–'}</td><td>${x.why}</td></tr>`).join('')}</table>
+    ${huntNote(score)}${wickMeter()}
+    <div class="note" style="margin-top:4px">A reading of the current market, not a signal or advice. Use your own stop.</div>`;
+}
+$('sym').addEventListener('keydown',e=>{if(e.key==='Enter')$('load').click()});
+$('load').click();
+</script>
+</body>
+</html>

@@ -221,6 +221,42 @@ function mPct(s){ return s.r * (s.R / s.entry * 100) * s.lev; }
 function sigText(s){
   return '#Signal #' + s.sym + '/USDT ' + (s.side === 1 ? 'Long 🚀' : 'Short 🩸') + ' Lev x' + s.lev + '\nEntry: ' + fmtP(s.entry) + ' - Stop Loss: ' + fmtP(s.stop0) + '\nTargets: ' + s.tps.map(fmtP).join(' - ');
 }
+/* ⚠ Snap-back (2026-12-04, same rule as the Futures kit): for each RUNNING signal, read the last closed 15m candles.
+   stretched = price tagged the 15m Bollinger band (20, 2) against the signal's side in the last 3 bars AND RSI(14) hit 30/70 in
+   the last 4 bars; under way = the last bar closed beyond the previous bar's high (low). Shown as a WARNING only: quick counter
+   trades tested at 31% wins, -0.28R a trade after fees (35 trades, 10 coins, ~10 days), so the advice is to wait, not to flip. */
+var SNAP = {};
+function snapOf(k, side){
+  if (!k || k.length < 40) return null;
+  var c = k.map(function(b){ return b.c; }), n = c.length, cs = -side, rsi = [], g = 0, l = 0, i;
+  for (i = 1; i < n; i++){ var d = c[i] - c[i-1], up = Math.max(d, 0), dn = Math.max(-d, 0);
+    if (i <= 14){ g += up / 14; l += dn / 14; } else { g = (g * 13 + up) / 14; l = (l * 13 + dn) / 14; }
+    rsi[i] = i < 14 ? null : l === 0 ? 100 : 100 - 100 / (1 + g / l); }
+  var mid = [], lo = [], hi = [];
+  for (i = 19; i < n; i++){ var w = c.slice(i - 19, i + 1), m = w.reduce(function(a, b){ return a + b; }, 0) / 20,
+      sd = Math.sqrt(w.reduce(function(a, b){ return a + (b - m) * (b - m); }, 0) / 20); mid[i] = m; lo[i] = m - 2 * sd; hi[i] = m + 2 * sd; }
+  var tag = false, ext = cs > 0 ? 100 : 0;
+  for (i = n - 3; i < n; i++) if (cs > 0 ? k[i].l <= lo[i] : k[i].h >= hi[i]) tag = true;
+  for (i = n - 4; i < n; i++) if (rsi[i] != null) ext = cs > 0 ? Math.min(ext, rsi[i]) : Math.max(ext, rsi[i]);
+  if (!tag || (cs > 0 ? ext > 30 : ext < 70)) return null;
+  return { cs: cs, under: cs > 0 ? k[n-1].c > k[n-2].h : k[n-1].c < k[n-2].l, tgt: mid[n-1], rsi: rsi[n-1] };
+}
+async function loadSnaps(){
+  var want = {}; ALL.forEach(function(s){ if (s.open) (want[s.sym] = want[s.sym] || {})[s.side] = 1; });
+  var out = {}, keys = Object.keys(want), at = 0;
+  async function worker(){ while (at < keys.length){ var k = keys[at++];
+    try{ var B = (await candles(k, '15m', 120)).slice(0, -1); Object.keys(want[k]).forEach(function(sd){ out[k + ':' + sd] = snapOf(B, +sd); }); }catch(e){} } }
+  await Promise.all([worker(), worker(), worker(), worker()]);
+  SNAP = out; render();
+}
+function snapHtml(s, short){
+  var x = SNAP[s.sym + ':' + s.side]; if (!x) return '';
+  var bn = x.cs > 0 ? 'bounce' : 'pullback', sd = s.side === 1 ? 'Long' : 'Short';
+  if (short) return ' · <b style="color:var(--gold)">' + (x.under ? '⚠ ' + bn + ' under way on 15m' : '👀 15m stretched') + '</b>';
+  return '<div class="row" style="color:var(--gold);font-size:12px;line-height:1.4"><span>' + (x.under
+    ? '⚠ <b>' + bn.toUpperCase() + ' UNDER WAY</b> on 15m toward ' + fmtP(x.tgt) + '. Don\'t open or add to the ' + sd + ' here: wait for it to stall. Trading the ' + bn + ' itself lost in testing.'
+    : '👀 <b>15m stretched</b> (RSI ' + x.rsi.toFixed(0) + '): a ' + bn + ' may come. A better ' + sd + ' entry is likely after it.') + '</span></div>';
+}
 /* fresh = posted within the last candle, no target hit yet, and the price is still within a quarter of the stop distance of the entry */
 function isFresh(s){ return s.open && !s.hit && Date.now() - s.t < s.tfMs && Math.abs(s.px - s.entry) <= 0.25 * s.R; }
 function card(s){
@@ -231,7 +267,7 @@ function card(s){
                                   : '<span class="pill" style="color:var(--mut)">entry passed — do not chase</span>';
   return '<div class="sig ' + cls + '" data-id="' + esc(s.id) + '"><div class="top"><span><b class="sym">' + esc(s.sym) + '/USDT</b> <span class="' + (s.side === 1 ? 'up' : 'dn') + '">' + (s.side === 1 ? 'Long' : 'Short') + '</span> <span class="pill">Lev x' + s.lev + '</span> <span class="pill" style="border-color:var(--gold);color:var(--gold)">' + TFLBL[s.tf] + '</span></span>' +
     '<b class="' + (m >= 0 ? 'up' : 'dn') + '">' + pct(m) + '</b></div>' +
-    (badge ? '<div class="row">' + badge + '</div>' : '') +
+    (badge ? '<div class="row">' + badge + '</div>' : '') + (s.open ? snapHtml(s) : '') +
     (s.open ? '<div class="row"><span>Market price <b style="font-size:15px" class="' + (s.side * (s.px - s.entry) >= 0 ? 'up' : 'dn') + '">' + fmtP(s.px) + '</b></span><span class="mut">' + pct((s.px - s.entry) / s.entry * 100) + ' from entry</span></div>'
             : s.exit !== null ? '<div class="row"><span>Closed at <b>' + fmtP(s.exit) + '</b></span></div>' : '') +
     '<div class="row"><span>Entry <b>' + fmtP(s.entry) + '</b></span><span>Stop Loss <b class="dn">' + fmtP(s.stop0) + '</b></span></div>' +
@@ -265,7 +301,7 @@ function renderCoins(){
       var m = mPct(s);
       return { rank: isFresh(s) ? 0 : 1, key: -s.t, sym: sym, html: '<td>' + fmtP(st.px) + '</td><td>' + sideTxt(s.side) + ' <span class="pill">x' + s.lev + '</span> <span class="pill" style="border-color:var(--gold);color:var(--gold)">' + TFLBL[s.tf] + '</span></td><td>' + fmtP(s.entry) + '</td><td class="dn">' + fmtP(s.stop) + '</td>' +
         s.tps.map(function(p, i){ return '<td class="' + (i < s.hit ? 'hit' : '') + '">' + fmtP(p) + (i < s.hit ? ' ✓' : '') + '</td>'; }).join('') +
-        '<td class="note"><b class="up">Running</b> · ' + (isFresh(s) ? 'entry still open' : 'entry passed') + (s.hit ? ' · T' + s.hit + ' reached' : '') + (nOpen[sym] > 1 ? ' · +' + (nOpen[sym] - 1) + ' more on other timeframes (see Running trades)' : '') + ' · <span class="' + (m >= 0 ? 'up' : 'dn') + '">' + pct(m) + '</span></td>' };
+        '<td class="note"><b class="up">Running</b> · ' + (isFresh(s) ? 'entry still open' : 'entry passed') + (s.hit ? ' · T' + s.hit + ' reached' : '') + snapHtml(s, 1) + (nOpen[sym] > 1 ? ' · +' + (nOpen[sym] - 1) + ' more on other timeframes (see Running trades)' : '') + ' · <span class="' + (m >= 0 ? 'up' : 'dn') + '">' + pct(m) + '</span></td>' };
     }
     if (st.d !== BTCDIR){                       /* the coin runs against BTC: its next flip would be a signal */
       var side = BTCDIR, en = st.line, R = CFG.stopAtr * st.atr, dist = (en / st.px - 1) * 100, tp = '';
@@ -375,7 +411,7 @@ async function refresh(){
       if (!quiet && q < tfs.length - 1){ ALL = sinceCut(all); STATE = state; BTCDIR = dirs[stateTf()]; render(); }
     }
     bad = Object.keys(bad);
-    ALL = sinceCut(all); STATE = state; BTCDIR = dirs[stateTf()]; LAST = Date.now(); notifyNew(); render();
+    ALL = sinceCut(all); STATE = state; BTCDIR = dirs[stateTf()]; LAST = Date.now(); notifyNew(); render(); loadSnaps();
     function dirTxt(tf){ var up = dirs[tf] === 1; return '<b class="' + (up ? 'up' : 'dn') + '">' + (up ? 'UP' : 'DOWN') + '</b>'; }
     document.getElementById('next').textContent = 'New signals can only appear when a ' + TFLBL[tfs[0]] + ' candle closes. Next close: ' + new Date(nx).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' (in ' + ago(2 * Date.now() - nx) + '). Only signals from the current candle whose entry price is still available are shown here.';
     st.innerHTML = (MODE === 'all' ? 'BTC trend — ' + tfs.map(function(t){ return TFLBL[t] + ' ' + dirTxt(t); }).join(' · ')

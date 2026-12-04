@@ -35723,7 +35723,7 @@ async function etfLoad(force){
       for(const f of funds)for(const x of f.h){(by[x.d]=by[x.d]||{d:x.d,f:0,na:0}).f+=x.f}
       let cum=0;const sum=Object.values(by).sort((x,y)=>x.d<y.d?-1:1).map(x=>(cum+=x.f,{...x,cum}));
       const tot=funds.reduce((t,f)=>t+(f.na||0),0);for(const x of sum)x.na=tot;
-      ETF.data[A]={at:j.at,sum,funds:funds.map(f=>({ticker:f.ticker,name:f.name,url:f.url,first:f.first,status:f.status,
+      ETF.data[A]={at:j.at,sum,funds:funds.map(f=>({ticker:f.ticker,name:f.name,url:f.url,first:f.first,status:f.status,na:f.na,
         h:f.h.map(x=>({d:x.d,from:x.from,f:x.f,na:x.na,sh:tot?x.na/tot:null}))}))};
     }
   }catch(e){ETF.err=e.message||String(e)}
@@ -35749,7 +35749,10 @@ function etfView(){
   let out=head+`<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0 12px">${btn('BTC','₿ Bitcoin ETFs')}${btn('ETH','Ξ Ether ETFs')}<button data-etf="re"${ETF.busy?' disabled':''}>Refresh now</button>
     <label style="font-size:12px;opacity:.8;margin-left:8px">Flag funds moving ≥ $<input id="etf_min" type="number" min="0" step="1" value="${etfMin()}" style="width:64px">M a day</label>
     <span style="opacity:.7;font-size:12px">${e(st)}</span></div>`;
-  if(!D||!D.sum||!D.sum.length)return out+`<div class="banner">${ETF.busy?'Reading…':'No flow yet. The server has to see each fund on two different days before it can work out a flow, so the first numbers appear after the next US trading day. Funds read so far: '+e(((D&&D.funds)||[]).map(f=>f.ticker+(f.status&&f.status.ok?' ✓ ('+f.status.d+')':f.status?' ✗ '+f.status.err:' (waiting)')).join(' · '))+'.'}</div>`+far;
+  if(!D||!D.sum||!D.sum.length){ const fs=((D&&D.funds)||[]).filter(f=>f.na); const tot=fs.reduce((t,f)=>t+f.na,0);
+    const hold=fs.length?`<h3 style="margin:14px 0 6px">What the funds hold now</h3><div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:10px"><div class="fcell" style="padding:10px 14px;min-width:150px"><div style="font-size:11px;opacity:.7">Net assets, funds covered</div><div style="font:700 20px var(--mono)">${A(tot)}</div></div></div>
+      <table><tr><th>Fund</th><th>Name</th><th>Net assets</th><th>Share of covered</th><th>Data as of</th></tr>${fs.sort((x,y)=>y.na-x.na).map(f=>`<tr><td><b>${e(f.ticker)}</b></td><td>${e(f.name)}</td><td>${A(f.na)}</td><td>${(f.na/tot*100).toFixed(1)}%</td><td>${e(f.status&&f.status.d||f.first||'')}</td></tr>`).join('')}</table>`:'';
+    return out+hold+`<div class="banner" style="margin-top:10px">${ETF.busy?'Reading…':'No flow yet. The server has to see each fund on two different days before it can work out a flow, so the first numbers appear after the next US trading day. Funds read so far: '+e(((D&&D.funds)||[]).map(f=>f.ticker+(f.status&&f.status.ok?' ✓ ('+f.status.d+')':f.status?' ✗ '+f.status.err:' (waiting)')).join(' · '))+'.'}</div>`+far;}
   const S=D.sum.slice().sort((a,b)=>a.d<b.d?1:-1),last=S[0];
   const sumN=n=>S.slice(0,n).reduce((t,r)=>t+r.f,0);
   let streak=0;const sg=Math.sign(last.f);for(const r of S){if(Math.sign(r.f)===sg&&sg!==0)streak++;else break}

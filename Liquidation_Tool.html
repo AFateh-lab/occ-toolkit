@@ -53,6 +53,7 @@
     <button id="load">Load live data</button>
     <div id="mkt"></div>
     <div id="dirbox"></div>
+    <div id="todaybox"></div>
     <div id="ladder"></div>
     <div id="oibox"></div>
     <div id="crowdbox"></div>
@@ -205,7 +206,7 @@ $('load').onclick=async()=>{
     { const r=SR.filter(l=>l.kind==='R').sort((a,b)=>a.p-b.p)[0], s2=SR.filter(l=>l.kind==='S').sort((a,b)=>b.p-a.p)[0];
       const ru=r?(r.p/price-1)*100:12, sd=s2?(1-s2.p/price)*100:12;
       dirVote('room', ru>=1.5*sd?1:sd>=1.5*ru?-1:0, `Next resistance ${r?'+'+ru.toFixed(2)+'%':'none within 12%'}, next support ${s2?'−'+sd.toFixed(2)+'%':'none within 12%'}`+(ru>=1.5*sd?': more room up':sd>=1.5*ru?': more room down':': similar room')); }
-    LIVE_PRICE=price; LIVE_STEP=step; liveStart(sym); oiPaint(sym,price,rows); crowdPaint(sym); wallPaint(sym,price,step);
+    LIVE_PRICE=price; LIVE_STEP=step; todayPaint(sym,price,rows,SR); liveStart(sym); oiPaint(sym,price,rows); crowdPaint(sym); wallPaint(sym,price,step);
     const onLv=l=>rows.filter(r=>Math.abs(r.px-l.p)<=ON).reduce((a,r)=>a+(l.kind==='S'?r.l:r.s),0);
     const near=(kind,dir)=>SR.filter(l=>l.kind===kind).sort((a,b)=>dir*(a.p-b.p)).slice(0,3);
     const lvRow=l=>{ const w=onLv(l), pct=mx?w/mx:0; return `<tr><td class="${l.kind==='S'?'sup':'res'}">${l.kind==='S'?'Support':'Resistance'} · ${l.n}×</td><td>${fmt(l.p)}</td><td>${((l.p/price-1)*100).toFixed(2)}%</td><td>${w?`<span class="${l.kind==='S'?'long':'short'}">${l.kind==='S'?'long':'short'} liqs ${pct>=0.5?'<b>heavy</b>':pct>=0.2?'medium':'light'}</span>`:'<span style="color:var(--mut)">none</span>'}</td></tr>`; };
@@ -317,6 +318,32 @@ async function oiPaint(sym,price,rows){
     $('oibox').innerHTML=`<h2 style="margin:14px 0 0">Open interest change</h2><div class="oi">${cell('1 h',c1)}${cell('4 h',c4)}${cell('24 h',c24)}</div><div class="note" style="margin-top:6px">${read}</div>`;
   }catch(e){ $('oibox').innerHTML=`<div class="note">Open interest history unavailable: ${e.message}</div>`; }
 }
+/* ---- today's expected high / low (UTC day), from the 14-day average daily range ---- */
+async function todayPaint(sym,price,rows,SR){
+  try{
+    const d=await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=1d&limit=15`).then(r=>r.json());
+    if(!Array.isArray(d)||d.length<5) throw new Error('no daily data');
+    const past=d.slice(0,-1), t=d[d.length-1], o=+t[1], H=+t[2], L=+t[3];
+    const rng=past.map(c=>+c[2]-+c[3]).sort((a,b)=>a-b), avg=rng.reduce((a,b)=>a+b,0)/rng.length, big=rng[Math.floor(rng.length*0.8)];
+    const used=H-L, left=Math.max(0,avg-used);
+    /* lean the rest of the range by the direction score: +6 puts it all on the upside, -6 all down */
+    const sc=Object.values(DIR).reduce((a,x)=>a+x.v,0), up=Math.min(0.85,Math.max(0.15,0.5+sc/12));
+    const eH=Math.max(H,price+left*up), eL=Math.min(L,price-left*(1-up));
+    const xH=Math.max(H,L+big), xL=Math.min(L,H-big);
+    const tgt=(a,b)=>{ const r=rows.filter(x=>x.px>a&&x.px<b).sort((p,q)=>(q.l+q.s)-(p.l+p.s))[0]; return r?`${fmt(r.px)} (${r.s?'short':'long'} liqs)`:'–'; };
+    const lv=(a,b)=>{ const l=SR.filter(x=>x.p>a&&x.p<b)[0]; return l?`${l.kind==='S'?'support':'resistance'} ${fmt(l.p)}`:''; };
+    const pc=v=>`${v>=price?'+':''}${((v/price-1)*100).toFixed(2)}%`;
+    const hrs=((Date.UTC(new Date().getUTCFullYear(),new Date().getUTCMonth(),new Date().getUTCDate()+1)-Date.now())/36e5).toFixed(1);
+    $('todaybox').innerHTML=`<h2 style="margin:14px 0 0">Today's expected high / low <span style="font-size:12px;color:var(--mut);font-weight:400">UTC day · ${hrs} h left</span></h2>
+    <table><tr><th></th><th>Price</th><th>From now</th><th>Liquidations / level on the way</th></tr>
+    <tr><td class="short">Stretch high (big day)</td><td>${fmt(xH)}</td><td>${pc(xH)}</td><td>${lv(eH,xH)}</td></tr>
+    <tr><td class="short"><b>Expected high</b></td><td><b>${fmt(eH)}</b></td><td>${pc(eH)}</td><td>${tgt(price,eH*1.002)} ${lv(price,eH)}</td></tr>
+    <tr><td>Now</td><td>${fmt(price)}</td><td>–</td><td style="color:var(--mut)">so far today ${fmt(L)} – ${fmt(H)} · open ${fmt(o)}</td></tr>
+    <tr><td class="long"><b>Expected low</b></td><td><b>${fmt(eL)}</b></td><td>${pc(eL)}</td><td>${tgt(eL*0.998,price)} ${lv(eL,price)}</td></tr>
+    <tr><td class="long">Stretch low (big day)</td><td>${fmt(xL)}</td><td>${pc(xL)}</td><td>${lv(xL,eL)}</td></tr></table>
+    <div class="note" style="margin-top:4px">Average daily range (14 days) ${fmt(avg)}; today has used ${(used/avg*100).toFixed(0)}% of it${used>=avg?' — the normal range is already done, so new extremes are less likely unless it is a big day':''}. The remaining range is leaned ${Math.round(up*100)}% up / ${Math.round((1-up)*100)}% down by the direction score. "Stretch" is a top-20% day. An estimate, not a promise.</div>`;
+  }catch(e){ $('todaybox').innerHTML=`<div class="note">Today's range unavailable: ${e.message}</div>`; }
+}
 /* ---- direction now: each reading casts a vote, + = long side easier, - = short side easier ---- */
 let DIR={}, HUNT=null, WK={};
 function dirVote(k,v,why){ DIR[k]={v,why}; dirPaint(); }
@@ -354,6 +381,11 @@ function dirPaint(){
   const strong=Math.abs(score)>=4?' (strong)':'';
   $('dirbox').innerHTML=`<h2 style="margin:14px 0 0">Direction now</h2>
     <div class="big ${verdict[0]}" style="font-size:22px">${verdict[1]}${verdict[0]?strong:''}</div>
+    ${(()=>{ const pL=Math.round(Math.min(85,Math.max(15,100/(1+Math.exp(-0.35*score))))), pS=100-pL;
+      return `<div style="display:flex;height:22px;border-radius:6px;overflow:hidden;margin:6px 0;font:700 12px system-ui;color:#081018">
+        <div style="width:${pL}%;background:var(--long);display:flex;align-items:center;padding-left:8px">LONG ${pL}%</div>
+        <div style="width:${pS}%;background:var(--short);display:flex;align-items:center;justify-content:flex-end;padding-right:8px">SHORT ${pS}%</div></div>
+        <div class="note" style="margin-top:0">Estimated chance the next move from ${fmt(LIVE_PRICE)} goes each way, from the readings below. A rough estimate (kept between 15% and 85%), not back-tested.</div>`; })()}
     <div class="note" style="margin-top:0">Score ${score>0?'+':''}${score} from ${n} of 6 readings · +2 or more = long, −2 or less = short</div>
     <table><tr><th>Reading</th><th>Vote</th><th>Why</th></tr>${list.map(([k,x])=>`<tr><td>${names[k]}</td><td class="${x.v>0?'long':x.v<0?'short':''}">${x.v>0?'▲ long':x.v<0?'▼ short':'–'}</td><td>${x.why}</td></tr>`).join('')}</table>
     ${huntNote(score)}${wickMeter()}

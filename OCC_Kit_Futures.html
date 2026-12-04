@@ -416,8 +416,8 @@ function detailVotes(x){
 function boardHtml(B){
   const coins=B._coins||[],F=ST.f[B.id]||'all';
   const all=coins.map(c=>{const r=ST.res[B.id+'|'+c];return !r?{wait:true,label:c}:r.err?{err:r.err,label:c}:Object.assign({label:c},B.shape(r))});
-  const n={};all.forEach(x=>{if(x.tag){n[x.tag]=(n[x.tag]||0)+1;if(x.strong)n.strong=(n.strong||0)+1}});
-  const show=all.filter(x=>F==='all'||(F==='strong'?x.strong:x.tag===F));
+  const n={};all.forEach(x=>{if(x.tag){n[x.tag]=(n[x.tag]||0)+1;if(x.strong)n.strong=(n.strong||0)+1;if(x.ctr)n.CTR=(n.CTR||0)+1}});
+  const show=all.filter(x=>F==='all'||(F==='strong'?x.strong:F==='CTR'?x.ctr:x.tag===F));
   const rk=x=>x.tag?B.tags.findIndex(t=>t[0]===x.tag)-(x.strong?0.5:0):x.wait?90:99;
   show.sort((p,q)=>rk(p)-rk(q)||((q.x&&q.x.a.share)||0)-((p.x&&p.x.a.share)||0));
   const fb=(k,l,c)=>`<button data-f="${B.id}:${k}" class="${F===k?'on':''}">${l} · ${c||0}</button>`;
@@ -466,6 +466,35 @@ function boot(){
    decides how much margin that size ties up — and where liquidation sits. Liquidation is estimated for an isolated
    position: entry x (1 - 1/leverage + maintenance margin) for a long, mirrored for a short. */
 let FUND={};
+/* ↩ Counter move (2026-12-04): the main call stays the main call, but inside a SHORT a fast bounce (or inside a LONG a fast
+   dip) is often tradable. Read on CLOSED 15m candles:
+     stretched = price tagged the 15m Bollinger band (20, 2) against the main side in the last 3 bars AND RSI(14) reached
+                 30 (or 70) in the last 4 bars
+     turning   = the last bar closed beyond the previous bar's high (low) — the snap-back has started
+     room      = target (the 15m BB middle, capped by the 1h EMA 20 — where the main trend usually resumes) is at least
+                 1.2x the stop distance away
+   READY = all three; WATCH = stretched, not turned yet. Stop beyond the extreme of the last 6 bars + 0.3 ATR(15m).
+   Half the normal risk, out within 8 bars (2 h) either way.
+   TESTED 2026-12-04 (10 coins, ~10 days of 15m, 35 trades, fees in): 31% won, -0.28R a trade. Quick counter trades LOST,
+   so the column is shown as a WARNING for the main trade (don't chase the main side into a snap-back), not as a trade. */
+function counterOf(k15,h1k,dir){
+  if(!k15||k15.length<40||!dir)return null;
+  const c=k15.map(b=>b.c),n=k15.length-1,cs=-dir,rsi=RSI(c,14),bb=BB(c,20,2),a=LAST(ATR(k15,14));
+  const e20=LAST(EMA(h1k.map(b=>b.c),20)),last=k15[n],prev=k15[n-1],px=last.c;
+  const L3=k15.slice(-3),R4=rsi.slice(-4).filter(v=>v!=null),bD=bb.dn.slice(-3),bU=bb.up.slice(-3);
+  const stretched=cs>0?L3.some((b,i)=>bD[i]!=null&&b.l<=bD[i])&&Math.min(...R4)<=30
+                      :L3.some((b,i)=>bU[i]!=null&&b.h>=bU[i])&&Math.max(...R4)>=70;
+  if(!stretched)return null;
+  const turning=cs>0?last.c>prev.h:last.c<prev.l;
+  const ext=cs>0?Math.min(...k15.slice(-6).map(b=>b.l)):Math.max(...k15.slice(-6).map(b=>b.h));
+  const stop=ext-cs*0.3*a,sd=Math.abs(px-stop);
+  let tgt=LAST(bb.mid);if(e20!=null)tgt=cs>0?Math.min(Math.max(tgt,px),Math.max(e20,tgt)):Math.max(Math.min(tgt,px),Math.min(e20,tgt));
+  const room=(tgt-px)*cs;
+  return{side:cs,ready:turning&&room>=1.2*sd,turning,entry:px,stop,tgt,s:sd/px,rr:sd?room/sd:0,rsi:LAST(rsi),roomOk:room>=1.2*sd};
+}
+const futRead=async sym=>{const x=await readCoin('fut',sym);
+  if(x.verdict!=='WAIT'){try{const r=await klines('fut',sym,'15m',120);x.ctr=counterOf(r.k,x.h1.k,x.verdict==='LONG'?1:-1)}catch(e){x.ctr=null}}
+  return x};
 const liqUsdt=(entry,dir,lev,mmr)=>entry*(1-dir*(1/lev-mmr));
 const KIT={key:'futures',
   settings:[
@@ -475,16 +504,16 @@ const KIT={key:'futures',
     {id:'mmr',label:'Maint. margin %',def:0.5,min:0.1,step:0.1,tip:'Binance tier-1 maintenance margin is about 0.4–0.5% on majors and higher on small coins and large positions. Check the coin\'s own table.'}],
   boards:[{id:'fut',title:'⚡ Futures signals — USDT-M perpetuals, long and short',strong:true,
     sub:'Binance futures candles, closed bars only. <b class="pos">LONG</b> / <b class="neg">SHORT</b>: most indicators on 1h agree and 4h does not disagree. <b>WAIT</b>: mixed. The stop sets the size; leverage only sets the margin and the liquidation price. <b>Max lev</b> is the highest leverage that keeps liquidation at least twice as far away as the stop. Liquidation is an estimate for an isolated position.',
-    tags:[['LONG','Long'],['SHORT','Short'],['WAIT','Wait']],
-    cols:['Signal','1h','4h','Bots · TV','Plan','Size at your leverage','Liquidation','Funding','In plain words'],
+    tags:[['LONG','Long'],['SHORT','Short'],['WAIT','Wait'],['CTR','⚠ Snap-back risk']],
+    cols:['Signal','1h','4h','Bots · TV','Plan','⚠ Snap-back (15m)','Size at your leverage','Liquidation','Funding','In plain words'],
     coins:async()=>{try{const a=await jget('https://fapi.binance.com/fapi/v1/premiumIndex');FUND={};a.forEach(r=>FUND[r.symbol]=+r.lastFundingRate)}catch(e){}
       return kitCoins().list.map(b=>b+'USDT')},
-    read:sym=>readCoin('fut',sym),
+    read:futRead,
     shape(x){
       const tag=x.verdict,dir=tag==='LONG'?1:tag==='SHORT'?-1:0,col=dir>0?'var(--long)':dir<0?'var(--short)':'var(--dim)';
       const fr=FUND[x.sym],lev=CFG.lev,mmr=CFG.mmr/100;
       const fcell=d=>fr==null||isNaN(fr)?'<span class="dim">–</span>':`${fmt(fr*100,4)}%`+(d?`<div class="${fr*d>0?(Math.abs(fr)>=0.0005?'neg':'dim'):'pos'}" style="font-size:11px">${fr*d>0?'you pay':'you receive'}${fr*d>0&&Math.abs(fr)>=0.0005?' — crowded side':''}</div>`:'');
-      if(!dir)return{x,tag,cells:[pill('WAIT',col),bar(x.a),bar(x.b),sideCell(x),'<span class="dim">–</span>','<span class="dim">–</span>','<span class="dim">–</span>',fcell(0),esc(x.why)],
+      if(!dir)return{x,tag,cells:[pill('WAIT',col),bar(x.a),bar(x.b),sideCell(x),'<span class="dim">–</span>','<span class="dim">–</span>','<span class="dim">–</span>','<span class="dim">–</span>',fcell(0),esc(x.why)],
         detail:`<div class="dim" style="margin-bottom:8px">1h ATR ${pct(x.atrPct)} · ADX 1h ${fmt(x.adx1,0)}</div>`};
       const p=planOf(x,dir),riskD=CFG.bal*CFG.risk/100;
       let notional=riskD/p.s,capped=false;if(notional/lev>CFG.bal){notional=CFG.bal*lev;capped=true}
@@ -493,10 +522,15 @@ const KIT={key:'futures',
       const liqCell=`<b class="${danger?'neg':tight?'warnc':''}">${liqD<=0?'at entry':price(liq)}</b><br><span class="dim">${pct(Math.max(liqD,0))} away · stop ${pct(p.s)}</span><br>`+
         (danger?'<span class="neg">liquidated BEFORE the stop — lower the leverage</span>':tight?'<span class="warnc">too close to the stop</span>':'<span class="pos">clear of the stop</span>')+
         `<br><span class="dim">max lev</span> <b>${maxLev}x</b>`;
-      const why=x.why+(danger?' At '+lev+'x the position is liquidated before the stop is reached.':'')+(fr!=null&&fr*dir>=0.0005?' Funding is expensive on this side.':'');
-      return{x,tag,strong:x.strong,
+      const C=x.ctr;let ctrCell='<span class="pos">clear</span><br><span class="dim">no stretched 15m move</span>';
+      if(C){const bnc=C.side>0?'bounce':'pullback';
+        ctrCell=C.ready
+          ?`<b class="warnc">⚠ ${bnc.toUpperCase()} UNDER WAY</b><br><span class="dim">15m snapped back toward</span> <b>${price(C.tgt)}</b><br>Don't open the ${tag} here: wait for it to stall near ${price(C.tgt)}, you get a better entry and a closer stop.<br><span class="dim" title="Tested 2026-12-04: 35 quick counter trades, 31% won, -0.28R each after fees">Trading the ${bnc} itself lost in testing.</span>`
+          :`<b class="warnc">👀 Stretched</b><br><span class="dim">15m RSI ${fmt(C.rsi,0)}: a ${bnc} may come. Better entry likely after it.</span>`}
+      const why=x.why+(C&&C.ready?' A '+(C.side>0?'bounce':'pullback')+' is under way on 15m: wait for it to stall before entering the '+tag+'.':'')+(danger?' At '+lev+'x the position is liquidated before the stop is reached.':'')+(fr!=null&&fr*dir>=0.0005?' Funding is expensive on this side.':'');
+      return{x,tag,strong:x.strong,ctr:!!(C&&C.ready),
         cells:[pill(tag,col)+(x.strong?'<div class="strong">★ STRONG</div>':''),bar(x.a),bar(x.b),sideCell(x),
-          `${dir>0?'long':'short'} near <b>${price(p.entry)}</b><br>stop <span class="neg">${price(p.stop)}</span> (${pct(p.s)})<br>targets <span class="pos">${price(p.t1)}</span> · <span class="pos">${price(p.t2)}</span> · <span class="pos">${price(p.t3)}</span>`,
+          `${dir>0?'long':'short'} near <b>${price(p.entry)}</b><br>stop <span class="neg">${price(p.stop)}</span> (${pct(p.s)})<br>targets <span class="pos">${price(p.t1)}</span> · <span class="pos">${price(p.t2)}</span> · <span class="pos">${price(p.t3)}</span>`,ctrCell,
           `<b>${money(notional)}</b> position<br><span class="dim">margin ${money(margin)} at ${lev}x</span><br><span class="dim">${capped?'capped by balance — a stop costs '+money(notional*p.s):'a stop costs '+money(riskD)}</span>`,
           liqCell,fcell(dir),esc(why)],
         detail:`<div class="dim" style="margin-bottom:8px">1h ATR ${pct(x.atrPct)} · ADX 1h ${fmt(x.adx1,0)} · qty ${fmt(notional/p.entry,notional/p.entry<10?4:1)} ${esc(x.base)} · taker fees in and out about ${money(fees)} · reward at target 2 about ${money(notional*p.s*2)}</div>`};

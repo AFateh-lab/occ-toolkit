@@ -416,8 +416,8 @@ function detailVotes(x){
 function boardHtml(B){
   const coins=B._coins||[],F=ST.f[B.id]||'all';
   const all=coins.map(c=>{const r=ST.res[B.id+'|'+c];return !r?{wait:true,label:c}:r.err?{err:r.err,label:c}:Object.assign({label:c},B.shape(r))});
-  const n={};all.forEach(x=>{if(x.tag){n[x.tag]=(n[x.tag]||0)+1;if(x.strong)n.strong=(n.strong||0)+1}});
-  const show=all.filter(x=>F==='all'||(F==='strong'?x.strong:x.tag===F));
+  const n={};all.forEach(x=>{if(x.tag){n[x.tag]=(n[x.tag]||0)+1;if(x.strong)n.strong=(n.strong||0)+1;if(x.ctr)n.CTR=(n.CTR||0)+1}});
+  const show=all.filter(x=>F==='all'||(F==='strong'?x.strong:F==='CTR'?x.ctr:x.tag===F));
   const rk=x=>x.tag?B.tags.findIndex(t=>t[0]===x.tag)-(x.strong?0.5:0):x.wait?90:99;
   show.sort((p,q)=>rk(p)-rk(q)||((q.x&&q.x.a.share)||0)-((p.x&&p.x.a.share)||0));
   const fb=(k,l,c)=>`<button data-f="${B.id}:${k}" class="${F===k?'on':''}">${l} · ${c||0}</button>`;

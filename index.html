@@ -2077,7 +2077,7 @@ window.__noExpire=function(){ try{ return localStorage.getItem('occ_no_expire')!
 /* The daily route, named once. Both Simple mode and the tab-collapse script read
    this; when they each kept their own copy they drifted, and the app started
    ejecting people from pages it had just offered them. */
-window.__SIMPLE_CORE=['dash','occsig','summary','final','placed','trade','mycoins','chart','kpi','backtest','gaps','swing','best6','lossrev','pairs'];
+window.__SIMPLE_CORE=['dash','occsig','summary','radar','final','placed','trade','mycoins','chart','kpi','backtest','gaps','swing','best6','lossrev','pairs'];
 /* settings fold away by default and the disclaimer keeps one line until asked */
 (function(){
   function ready(){
@@ -2401,6 +2401,7 @@ window.__SIMPLE_CORE=['dash','occsig','summary','final','placed','trade','mycoin
 <div class="cmdnav">
   <div class="cmdtab on" data-cm="dash">Dashboard</div>
   <div class="cmdtab" data-cm="summary" title="One line per coin: what all the indicators and bots say, in plain words">🧭 Summary</div>
+  <div class="cmdtab" data-cm="radar" title="Thousands of tested indicator settings on your ★ coins; signals when the market changes, optional Telegram posting">📡 Signal Radar</div>
   <div class="tabdiv"></div>
   <div class="cmdtab" data-cm="final">🗳 Final signals</div>
   <div class="cmdtab" data-cm="placed">⭐ VIP FINAL</div>
@@ -35381,6 +35382,115 @@ async function sumAsk(){
   }catch(e){ sumS.ai.text='Error: '+(e&&e.status===401?'invalid API key':(e&&e.message)||e); }
   finally{ sumS.ai.busy=false; if(mode==='summary')render(); }
 }
+/* 📡 Signal Radar (2026-12-04, "another tool to do 1000000 indicator and publish signals based on the market changes" —
+   built inside the kit). For every ★ coin on 15m, 1h and 4h it runs ~250 settings of 8 indicator families (EMA cross,
+   RSI reversion and momentum, MACD, Donchian breakout, SuperTrend, Bollinger, price vs SMA, rate of change) — several
+   thousand indicator readings per scan. Each setting is back-tested on the older 70% of the bars (entry on a new signal,
+   stop 1.5 ATR, target 2R, max 48 bars) and must ALSO be positive on the newest 30% it never saw; only those vote.
+   A signal is raised only on a market change: the vote of the surviving settings crossing 65% to one side when it was
+   not there on the last scan. Posting to Telegram is off until the user turns it on and enters their own bot token and
+   chat id (kept in this browser only). Reading only: no orders, not back-tested as a whole, not financial advice. */
+const RD={res:{},busy:false,at:0,done:0,total:0,log:JSON.parse(localStorage.getItem('rdLog')||'[]'),prev:JSON.parse(localStorage.getItem('rdPrev')||'{}'),tested:0,kept:0,msg:''};
+const RD_TF=['15m','1h','4h'];
+const rdCfg=()=>({on:localStorage.getItem('rdPub')==='1',tok:localStorage.getItem('rdTgTok')||'',chat:localStorage.getItem('rdTgChat')||''});
+function rdEma(c,n){const o=new Array(c.length),a=2/(n+1);let e=c[0];for(let i=0;i<c.length;i++){e=i?c[i]*a+e*(1-a):c[i];o[i]=e}return o}
+function rdSma(c,n){const o=new Array(c.length).fill(NaN);let s=0;for(let i=0;i<c.length;i++){s+=c[i];if(i>=n)s-=c[i-n];if(i>=n-1)o[i]=s/n}return o}
+function rdStd(c,n,m){const o=new Array(c.length).fill(NaN);for(let i=n-1;i<c.length;i++){let v=0;for(let j=i-n+1;j<=i;j++)v+=(c[j]-m[i])**2;o[i]=Math.sqrt(v/n)}return o}
+function rdRsi(c,n){const o=new Array(c.length).fill(NaN);let g=0,l=0;for(let i=1;i<c.length;i++){const d=c[i]-c[i-1],u=d>0?d:0,w=d<0?-d:0;if(i<=n){g+=u/n;l+=w/n;if(i===n)o[i]=l?100-100/(1+g/l):100}else{g=(g*(n-1)+u)/n;l=(l*(n-1)+w)/n;o[i]=l?100-100/(1+g/l):100}}return o}
+function rdAtr(k,n){const o=new Array(k.length).fill(NaN);let a=0;for(let i=1;i<k.length;i++){const tr=Math.max(k[i].h-k[i].l,Math.abs(k[i].h-k[i-1].c),Math.abs(k[i].l-k[i-1].c));a=i<=n?a+tr/n:(a*(n-1)+tr)/n;if(i>=n)o[i]=a}return o}
+/* every setting returns a state per bar: 1 long, -1 short, 0 flat */
+function rdVariants(k){
+  const c=k.map(x=>x.c),N=c.length,V=[],ec={},E=n=>ec[n]||(ec[n]=rdEma(c,n)),sc={},S=n=>sc[n]||(sc[n]=rdSma(c,n));
+  const F=[5,8,10,13,15,20,21,25,30,34,40,50],L=[20,30,40,50,55,60,80,89,100,120,150,200];
+  F.forEach(f=>L.forEach(s=>{if(f<s){const a=E(f),b=E(s);V.push({fam:'EMA',name:`EMA ${f}/${s}`,st:c.map((_,i)=>a[i]>b[i]?1:-1)})}}));
+  [7,9,11,14,17,21].forEach(n=>{const r=rdRsi(c,n);
+    [[20,80],[25,75],[30,70],[35,65],[40,60]].forEach(([lo,hi])=>V.push({fam:'RSI',name:`RSI ${n} ${lo}/${hi} reversion`,st:r.map(x=>x<lo?1:x>hi?-1:0)}));
+    V.push({fam:'RSI',name:`RSI ${n} momentum 50`,st:r.map(x=>isNaN(x)?0:x>50?1:-1)});});
+  [8,12,16].forEach(f=>[21,26,34].forEach(s=>[5,9,12].forEach(g=>{const m=E(f).map((x,i)=>x-E(s)[i]),sg=rdEma(m,g);V.push({fam:'MACD',name:`MACD ${f}/${s}/${g}`,st:m.map((x,i)=>x>sg[i]?1:-1)})})));
+  [10,20,30,40,55,80,100].forEach(n=>{const st=new Array(N).fill(0);for(let i=n;i<N;i++){let hh=-Infinity,ll=Infinity;for(let j=i-n;j<i;j++){if(k[j].h>hh)hh=k[j].h;if(k[j].l<ll)ll=k[j].l}st[i]=c[i]>hh?1:c[i]<ll?-1:st[i-1]}V.push({fam:'Donchian',name:`Donchian ${n} breakout`,st})});
+  [7,10,14,21].forEach(an=>{const at=rdAtr(k,an);[1.5,2,2.5,3,4].forEach(m=>{const st=new Array(N).fill(0);let up=0,dn=0;for(let i=0;i<N;i++){if(isNaN(at[i]))continue;const mid=(k[i].h+k[i].l)/2,u=mid+m*at[i],d=mid-m*at[i];
+    up=st[i-1]===1?Math.max(d,up):d;dn=st[i-1]===-1?Math.min(u,dn):u;st[i]=st[i-1]===1?(c[i]<up?-1:1):st[i-1]===-1?(c[i]>dn?1:-1):(c[i]>mid?1:-1)}
+    V.push({fam:'SuperTrend',name:`SuperTrend ${an}×${m}`,st})})});
+  [14,20,30].forEach(n=>{const m=S(n),sd=rdStd(c,n,m);[1.5,2,2.5].forEach(z=>{
+    V.push({fam:'Bollinger',name:`Bollinger ${n}/${z} breakout`,st:c.map((x,i)=>isNaN(sd[i])?0:x>m[i]+z*sd[i]?1:x<m[i]-z*sd[i]?-1:0)});
+    V.push({fam:'Bollinger',name:`Bollinger ${n}/${z} reversion`,st:c.map((x,i)=>isNaN(sd[i])?0:x<m[i]-z*sd[i]?1:x>m[i]+z*sd[i]?-1:0)})})});
+  [10,20,30,50,60,80,100,120,150,200].forEach(n=>{const m=S(n);V.push({fam:'SMA',name:`Price vs SMA ${n}`,st:c.map((x,i)=>isNaN(m[i])?0:x>m[i]?1:-1)})});
+  [5,10,14,20,30,50].forEach(n=>V.push({fam:'ROC',name:`Rate of change ${n}`,st:c.map((x,i)=>i<n?0:x>c[i-n]?1:-1)}));
+  return V;
+}
+/* back-test one setting between bars [a,b): new non-zero state → trade, stop 1.5 ATR, target 2R, 48 bars max */
+function rdTest(k,st,at,a,b){let n=0,R=0,w=0;for(let i=Math.max(a,1);i<b-1;i++){const d=st[i];if(!d||d===st[i-1]||isNaN(at[i]))continue;
+  const e=k[i].c,r=1.5*at[i],sl=e-d*r,tp=e+d*2*r;let out=null;
+  for(let j=i+1;j<Math.min(b,i+49);j++){const hitS=d>0?k[j].l<=sl:k[j].h>=sl,hitT=d>0?k[j].h>=tp:k[j].l<=tp;if(hitS){out=-1;break}if(hitT){out=2;break}}
+  if(out===null){const j=Math.min(b,i+49)-1;out=(k[j].c-e)*d/r}n++;R+=out;if(out>0)w++}
+  return {n,exp:n?R/n:0,win:n?w/n:0}}
+async function rdScanOne(sym,tf){
+  const raw=await klinesAny(sym,tf,1000);if(!Array.isArray(raw)||raw.length<300)return null;
+  const k=raw.slice(0,-1).map(r=>({t:r[0],o:+r[1],h:+r[2],l:+r[3],c:+r[4],v:+r[5]})),N=k.length,cut=Math.floor(N*0.7),at=rdAtr(k,14);
+  const V=rdVariants(k),kept=[];
+  for(const v of V){const a=rdTest(k,v.st,at,0,cut),b=rdTest(k,v.st,at,cut,N);
+    if(a.n>=12&&a.exp>0.1&&b.n>=4&&b.exp>0)kept.push({fam:v.fam,name:v.name,now:v.st[N-1],is:a,oos:b})}
+  const wsum=kept.reduce((s,x)=>s+x.oos.exp,0),up=kept.filter(x=>x.now>0).reduce((s,x)=>s+x.oos.exp,0),dn=kept.filter(x=>x.now<0).reduce((s,x)=>s+x.oos.exp,0);
+  const vAvg=k.slice(-21,-1).reduce((s,x)=>s+x.v,0)/20;
+  return {tested:V.length,kept,up:wsum?up/wsum:0,dn:wsum?dn/wsum:0,px:k[N-1].c,atr:at[N-1],volX:vAvg?k[N-1].v/vAvg:0,t:k[N-1].t};
+}
+async function rdRun(){
+  if(RD.busy)return;RD.busy=true;RD.msg='';const coins=sumCoins();RD.total=coins.length*RD_TF.length;RD.done=0;RD.tested=0;RD.kept=0;if(mode==='radar')render();
+  const next={},fired=[];
+  for(const sym of coins)for(const tf of RD_TF){
+    try{const r=await rdScanOne(sym,tf);next[sym+'|'+tf]=r||{err:'not enough price history'};
+      if(r){RD.tested+=r.tested;RD.kept+=r.kept.length;
+        const side=r.kept.length>=8?(r.up>=0.65?'LONG':r.dn>=0.65?'SHORT':''):'',key=sym+'|'+tf,was=RD.prev[key]||'';
+        if(side&&side!==was){const d=side==='LONG'?1:-1,risk=1.5*r.atr;
+          fired.push({at:Date.now(),sym,tf,side,px:r.px,stop:r.px-d*risk,t1:r.px+d*risk,t2:r.px+d*2*risk,t3:r.px+d*3*risk,share:Math.round(100*(d>0?r.up:r.dn)),n:r.kept.length,tested:r.tested,volX:r.volX,
+            top:r.kept.filter(x=>x.now===d).sort((a,b)=>b.oos.exp-a.oos.exp).slice(0,3).map(x=>x.name)})}
+        RD.prev[key]=side}}
+    catch(e){next[sym+'|'+tf]={err:(e&&e.message)||'no data'}}
+    RD.done++;RD.res=Object.assign({},RD.res,next);await new Promise(z=>setTimeout(z,0));if(mode==='radar'&&!typing())render()}
+  RD.res=next;RD.at=Date.now();localStorage.setItem('rdPrev',JSON.stringify(RD.prev));
+  if(fired.length){RD.log=fired.concat(RD.log).slice(0,200);localStorage.setItem('rdLog',JSON.stringify(RD.log));for(const s of fired)await rdPublish(s)}
+  RD.busy=false;if(mode==='radar')render();
+}
+function rdText(s){const p=x=>price(x);return `📡 OCC Signal Radar — ${s.side} ${dSym(s.sym)} (${s.tf})\nEntry ~${p(s.px)}\nStop ${p(s.stop)}\nTargets ${p(s.t1)} / ${p(s.t2)} / ${p(s.t3)}\n${s.share}% of ${s.n} tested settings agree (of ${s.tested} run)${s.volX>=2?`, volume ${s.volX.toFixed(1)}× average`:''}\nLed by: ${s.top.join(', ')}\nAnalysis only — not financial advice. Check the chart before acting.`}
+async function rdPublish(s){const c=rdCfg();if(!c.on||!c.tok||!c.chat){s.pub='not posted (publishing off)';return}
+  try{const r=await fetch('https://api.telegram.org/bot'+encodeURIComponent(c.tok)+'/sendMessage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:c.chat,text:rdText(s)})});
+    const j=await r.json();s.pub=j.ok?'posted to Telegram':'Telegram refused: '+(j.description||r.status)}catch(e){s.pub='post failed: '+((e&&e.message)||e)}
+  localStorage.setItem('rdLog',JSON.stringify(RD.log))}
+function rdStart(){stopLive();if(!RD.busy&&Date.now()-RD.at>10*60e3)rdRun();
+  pollers.push(setInterval(()=>{if(mode==='radar'&&!RD.busy&&Date.now()-RD.at>15*60e3)rdRun()},60e3))}
+function rdView(){
+  const coins=sumCoins();if(!coins.length)return `<div class="dcard"><div class="dempty">Your ★ coin list is empty, so there is nothing to scan.<br><button class="primary" data-go="mylist" style="margin-top:8px">★ Edit my list</button></div></div>`;
+  const c=rdCfg(),td='padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top';
+  const st=RD.busy?`scanning ${RD.done} / ${RD.total} (coin × timeframe)…`:RD.at?'updated '+new Date(RD.at).toLocaleTimeString()+' · re-scan every 15 min':'not scanned yet';
+  const rows=coins.map(sym=>`<tr><td style="${td}"><b>${dSym(sym)}</b></td>${RD_TF.map(tf=>{const r=RD.res[sym+'|'+tf];
+    if(!r)return `<td class="dim" style="${td}">…</td>`;if(r.err)return `<td class="dim" style="${td}">${r.err}</td>`;
+    const side=RD.prev[sym+'|'+tf]||'',col=side==='LONG'?'var(--long)':side==='SHORT'?'var(--short)':'var(--dim)';
+    return `<td style="${td}"><b style="color:${col}">${side||'WAIT'}</b> <span class="pos">▲ ${Math.round(r.up*100)}%</span> <span class="neg">▼ ${Math.round(r.dn*100)}%</span><div class="dim" style="font:11px var(--mono)">${r.kept.length} of ${r.tested} settings held up${r.volX>=2?' · vol '+r.volX.toFixed(1)+'×':''}</div></td>`}).join('')}</tr>`).join('');
+  const sig=RD.log.slice(0,30).map(s=>`<tr><td style="${td}" class="dim">${new Date(s.at).toLocaleString()}</td><td style="${td}"><b>${dSym(s.sym)}</b> ${s.tf}</td><td style="${td};color:${s.side==='LONG'?'var(--long)':'var(--short)'};font-weight:800">${s.side}</td><td style="${td};font:12px var(--mono)">${price(s.px)} · SL ${price(s.stop)} · TP ${price(s.t1)} / ${price(s.t2)} / ${price(s.t3)}</td><td style="${td}">${s.share}% of ${s.n}<div class="dim" style="font-size:11px">${s.top.join(', ')}</div></td><td style="${td}" class="dim">${s.pub||''}</td></tr>`).join('');
+  return `<div class="dcard"><h3><span>📡 Signal Radar — thousands of indicator settings, signals on market changes</span><span class="dim" style="font:11px var(--mono)">${st}</span></h3>
+    <div class="cmdsub" style="margin-bottom:10px">Each scan runs about 250 settings of 8 indicator families on 15m, 1h and 4h for every ★ coin${RD.tested?` (<b>${RD.tested.toLocaleString()}</b> runs last scan, <b>${RD.kept.toLocaleString()}</b> held up)`:''}. A setting only votes if it made money on the older 70% of the bars <b>and</b> on the newest 30% it never saw. A signal fires only when 65%+ of those votes swing to one side and they were not there on the last scan. Stop 1.5 ATR, targets 1R / 2R / 3R. Analysis only: no orders, not financial advice.</div>
+    <div style="display:flex;gap:8px;margin-bottom:10px"><button data-rd="run" ${RD.busy?'disabled':''}>Scan now</button><button data-rd="clear" style="margin-left:auto;font-size:11px">Clear signal log</button></div>
+    <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr class="dim" style="text-align:left"><th style="${td}">Coin</th>${RD_TF.map(t=>`<th style="${td}">${t}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div></div>
+  <div class="dcard" style="margin-top:12px"><h3><span>Signals fired</span><span class="dim" style="font:11px var(--mono)">${RD.log.length} logged</span></h3>
+    <div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;font-size:13px"><tbody>${sig||`<tr><td class="dim" style="${td}">No signal yet. One fires when the vote on a coin and timeframe swings to 65%+ on one side.</td></tr>`}</tbody></table></div></div>
+  <div class="dcard" style="margin-top:12px"><h3><span>📣 Publish to Telegram</span><span style="font:700 11px var(--mono);color:${c.on?'var(--long)':'var(--dim)'}">${c.on?'ON — new signals are posted':'OFF — nothing is posted'}</span></h3>
+    <div class="cmdsub" style="margin-bottom:8px">Make a bot with @BotFather, add it as an admin of your channel, then paste its token and the channel (e.g. <code>@mychannel</code>) here. Both are kept only in this browser and sent only to Telegram. Every post ends with "not financial advice".</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+      <label class="dim" style="font-size:12px">Bot token<br><input id="rdTok" type="password" style="width:300px" placeholder="${c.tok?'saved in this browser':'123456:ABC…'}"></label>
+      <label class="dim" style="font-size:12px">Channel or chat id<br><input id="rdChat" style="width:180px" placeholder="${c.chat||'@mychannel'}"></label>
+      <button data-rd="save">Save</button><button data-rd="test" ${c.tok&&c.chat?'':'disabled'}>Send test post</button>
+      <button data-rd="pub" class="${c.on?'':'primary'}" ${c.tok&&c.chat?'':'disabled'}>${c.on?'Turn publishing OFF':'Turn publishing ON'}</button>
+      ${c.tok?'<button data-rd="forget" style="font-size:11px">Forget token</button>':''}</div>
+    ${RD.msg?`<div style="margin-top:8px">${String(RD.msg).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]))}</div>`:''}</div>`;
+}
+ROOT.addEventListener('click',async e=>{const el=e.target.closest&&e.target.closest('[data-rd]');if(!el||mode!=='radar')return;const k=el.dataset.rd;
+  if(k==='run'){RD.at=0;rdRun();return}
+  if(k==='clear'){RD.log=[];localStorage.setItem('rdLog','[]')}
+  if(k==='save'){const t=(document.getElementById('rdTok')||{}).value,ch=(document.getElementById('rdChat')||{}).value;if(t&&t.trim())localStorage.setItem('rdTgTok',t.trim());if(ch&&ch.trim())localStorage.setItem('rdTgChat',ch.trim());RD.msg='Saved.'}
+  if(k==='forget'){localStorage.removeItem('rdTgTok');localStorage.setItem('rdPub','0');RD.msg='Token removed; publishing is off.'}
+  if(k==='pub'){localStorage.setItem('rdPub',rdCfg().on?'0':'1');RD.msg=rdCfg().on?'Publishing is ON: the next new signal will be posted.':'Publishing is OFF.'}
+  if(k==='test'){const c=rdCfg();try{const r=await fetch('https://api.telegram.org/bot'+encodeURIComponent(c.tok)+'/sendMessage',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({chat_id:c.chat,text:'📡 OCC Signal Radar test post. Analysis only — not financial advice.'})});const j=await r.json();RD.msg=j.ok?'Test post sent.':'Telegram refused: '+(j.description||r.status)}catch(err){RD.msg='Test failed: '+((err&&err.message)||err)}}
+  render()});
 ROOT.addEventListener('click',e=>{ const el=e.target.closest&&e.target.closest('[data-sum]'); if(!el||mode!=='summary')return;
   const i=el.dataset.sum.indexOf(':'), k=i<0?el.dataset.sum:el.dataset.sum.slice(0,i), v=i<0?'':el.dataset.sum.slice(i+1);
   if(k==='ai'){ sumAsk(); return; } if(k==='aiforget'){ localStorage.removeItem('anthropicKey'); render(); return; }
@@ -35576,7 +35686,7 @@ function osView(){
   <div style="overflow-x:auto"><table><thead>${head}</thead><tbody>${open.length?open.map(row).join(''):`<tr><td colspan="10" style="opacity:.7">${OS.at?'No open signal on these coins right now.':'…'}</td></tr>`}</tbody></table></div>
   ${shut.length?`<h3 style="margin-top:16px">Closed in the last 3 days</h3><div style="overflow-x:auto"><table><thead>${head}</thead><tbody>${shut.map(row).join('')}</tbody></table></div>`:''}`;
 }
-function render(){const m={dash,signals,occsig:osView,positions,trace,logs:logView,health:healthView,live:liveView,whale:whaleView,chain:chainView,alerts:alertsView,trade:tradeView,big:bigView,fg:fgView,wild:wildView,liqmap:lmView,delta:dfView,manage:mgView,grid:grView,status:stView,struct:saView,emerg:emView,kpi:kpiView,range:rgView,movers:mvView,game:gmView,guess:gsView,crash:crView,placed:plView,hilo:hlView,chart:chView,mycoins:myView,gaps:gpView,backtest:btView,swing:swView,best6:b6View,lossrev:lrView,pairs:pxView,final:fnView,summary:sumView};$('view').innerHTML=(m[mode]||dash)()}
+function render(){const m={dash,signals,occsig:osView,positions,trace,logs:logView,health:healthView,live:liveView,whale:whaleView,chain:chainView,alerts:alertsView,trade:tradeView,big:bigView,fg:fgView,wild:wildView,liqmap:lmView,delta:dfView,manage:mgView,grid:grView,status:stView,struct:saView,emerg:emView,kpi:kpiView,range:rgView,movers:mvView,game:gmView,guess:gsView,crash:crView,placed:plView,hilo:hlView,chart:chView,mycoins:myView,gaps:gpView,backtest:btView,swing:swView,best6:b6View,lossrev:lrView,pairs:pxView,final:fnView,summary:sumView,radar:rdView};$('view').innerHTML=(m[mode]||dash)()}
 /* ---- Page lock (2026-09-25 21:12, "do not swap from page to page — if I am in Paper trade I
    shall stay there"). The Command Center page changes ONLY within 1.5 s of a real click or
    key press. Scripts that re-press buttons (Everything on, timers, notices) were moving the
@@ -35593,12 +35703,13 @@ function setMode(x){
   const was=mode;mode=x;
   if(typeof sweepBadge==='function'&&x==='placed'){sweepDone=0;sweepBadge()}
   ROOT.querySelectorAll('.cmdtab').forEach(t=>t.classList.toggle('on',t.dataset.cm===mode));
-  if(was!==x&&['live','whale','chain','alerts','trade','big','fg','wild','liqmap','delta','manage','grid','status','struct','emerg','kpi','range','movers','game','guess','crash','placed','hilo','chart','mycoins','gaps','dash','swing','best6','summary'].includes(was))stopLive();
+  if(was!==x&&['live','whale','chain','alerts','trade','big','fg','wild','liqmap','delta','manage','grid','status','struct','emerg','kpi','range','movers','game','guess','crash','placed','hilo','chart','mycoins','gaps','dash','swing','best6','summary','radar'].includes(was))stopLive();
   if(x==='final')fnStart();
   else if(x==='swing')swStart();
   else if(x==='best6')b6Start();
   else if(x==='lossrev')lrStart();
   else if(x==='summary')sumStart();
+  else if(x==='radar')rdStart();
   else if(x==='occsig')osStart();
   else if(x==='dash')dashStart();
   else if(x==='live')tapeStart();else if(x==='whale')whaleStart();

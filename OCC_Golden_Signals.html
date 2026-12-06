@@ -19,8 +19,9 @@ main{max-width:1100px;margin:0 auto;padding:16px;display:grid;gap:16px}
 .sig{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px;border-left:4px solid var(--mut)}
 .sig.long{border-left-color:var(--up)} .sig.short{border-left-color:var(--dn)}
 .sig .top{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.sig .top>span:first-child{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center}
 .sig b.sym{font-size:16px}
-.pill{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--line)}
+.pill{font-size:12px;padding:2px 8px;border-radius:99px;border:1px solid var(--line);white-space:nowrap;display:inline-block}
 .row{display:flex;justify-content:space-between;gap:8px;margin-top:6px}
 .tps{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin-top:8px}
 .tp{font-size:11px;text-align:center;padding:4px 2px;border:1px solid var(--line);border-radius:6px;color:var(--mut)}
@@ -49,9 +50,13 @@ table.coins .hit{color:var(--up)}
   <span class="mut" id="status">loading…</span>
   <span style="flex:1"></span>
   <label class="mut">Coins: <select id="listmode"><option value="own">My own list</option><option value="25">Top 25</option><option value="50">Top 50</option><option value="100">Top 100</option></select></label>
-  <label class="mut">Signals: <select id="tf"><option value="all">ALL timeframes together (most signals)</option><option value="4h">4 hours (tested)</option><option value="1h">1 hour (faster)</option><option value="30m">30 minutes (very fast)</option><option value="15m">15 minutes (fastest)</option><option value="1w">1 week (slow, big moves)</option></select></label>
+  <label class="mut" title="Pick one coin to see only its signals, or All coins for the whole list. Any coin on Binance spot can be typed.">Coin: <input id="onecoin" list="onecoinlist" placeholder="All coins" style="width:100px;text-transform:uppercase"><datalist id="onecoinlist"></datalist></label>
+  <button id="onecoingo">Show</button><button id="onecoinall" style="display:none">All coins</button>
+  <label class="mut">Signals: <select id="tf" style="max-width:min(100%,340px)"></select></label>
+  <label class="mut" title="Which signals are listed. Strict keeps only the kind that made money in the backtest. The other two add the kinds that did not, so expect more losing signals with them.">Quality: <select id="quality"><option value="A">Strict — tested winners only</option><option value="flips">Standard — all trend flips</option><option value="all">Everything — with re-entries (most losses)</option></select></label>
   <label class="mut">Results: <select id="win"><option value="1">24 hours</option><option value="7" selected>7 days</option><option value="30">30 days</option><option value="0">all loaded</option></select></label>
   <label class="mut">Margin per trade $<input id="margin" type="number" min="10" step="10" style="width:90px"></label>
+  <span id="rfbox"></span>
   <button id="refresh">Refresh</button>
   <button id="reset" title="Start as new with no record: clears the running trades, closed signals and results, so only signals from now on are listed and counted. Also puts the coin list, timeframe, results window and margin back to the defaults.">Reset &amp; clear history</button>
 </header>
@@ -113,14 +118,37 @@ var CFG = {
   hold: 10,                      /* candles before a time exit */
   riskPct: 30,                   /* a full stop costs this % of the margin; leverage follows from it */
   maxLev: 50, cost: 0.0007,      /* per side: 0.05% fee + 0.02% slippage */
+  lateGap: 1,                    /* BTC's 20-EMA is this many ATRs or more past its 50-EMA = the trend is already old (grade B) */
   hosts: ['https://data-api.binance.vision', 'https://api.binance.com']
 };
 /* 80 established coins that trade on Binance spot (2026-11-10). The rule was backtested on the first 16 majors only. */
 var DEF_COINS = 'BTC ETH SOL XRP BNB DOGE ADA TRX LINK AVAX SUI XLM HBAR BCH LTC DOT UNI AAVE NEAR TON PEPE SHIB ETC ALGO FET RENDER POL TIA ZEC HYPE ENA ARB GRAM QNT TAO INJ WLD ONDO PUMP TRUMP FIL ZRO WLFI ASTER ETHFI APT XPL DASH PYTH JUP PENGU RUNE ICP CAKE SEI BONK ATOM SAND OP VIRTUAL CRV PENDLE LDO WIF STX S BERA ORDI GRT APE GALA JTO KAITO KAVA FLOKI AXS COMP VET EGLD';
-var TFS = { '15m': 900e3, '30m': 1800e3, '1h': 3600e3, '4h': 4 * 3600e3, '1w': 7 * 864e5 }, MODE = '4h', KC = {};
-var TFLBL = { '15m': '15-min', '30m': '30-min', '1h': '1h', '4h': '4h', '1w': 'weekly' };
+var TFS = { '15m': 900e3, '30m': 1800e3, '1h': 3600e3, '2h': 2 * 3600e3, '4h': 4 * 3600e3, '6h': 6 * 3600e3, '12h': 12 * 3600e3, '1d': 864e5, '1w': 7 * 864e5 }, MODE = '4h', KC = {};
+var TFLBL = { '15m': '15-min', '30m': '30-min', '1h': '1h', '2h': '2h', '4h': '4h', '6h': '6h', '12h': '12h', '1d': 'daily', '1w': 'weekly' };
+var TFORDER = ['15m', '30m', '1h', '2h', '4h', '6h', '12h', '1d', '1w'];
+/* What the replay found for each timeframe (2026-12-07; trend flips only, same exits, fees in; pf = profit factor, under 1 = lost money).
+   ok = made money in BOTH halves of the history. gap = the "BTC trend still young" rule helped there (only on 4h). */
+var TESTED = {
+  '15m': { ok: false, gap: false, lbl: 'LOST',            pf: 'profit factor 0.75', txt: '3,190 flips on 44 coins, 48% closed in profit, profit factor 0.75 — it lost money' },
+  '30m': { ok: false, gap: false, lbl: 'LOST',            pf: 'profit factor 0.69', txt: '2,590 flips on 44 coins, 52% closed in profit, profit factor 0.69 — it lost money' },
+  '1h':  { ok: false, gap: false, lbl: 'LOST',            pf: 'profit factor 0.69', txt: '2,719 flips on 44 coins, 48% closed in profit, profit factor 0.69 — it lost money' },
+  '2h':  { ok: false, gap: false, lbl: 'LOST',            pf: 'profit factor 0.94', txt: '2,803 flips on 44 coins, 56% closed in profit, profit factor 0.94 — it lost a little' },
+  '4h':  { ok: true,  gap: true,  lbl: 'made money',      pf: 'profit factor 1.29, grade A 1.51', txt: '6,384 flips on 78 coins, 59% closed in profit, profit factor 1.29; grade A alone 1.51 (1.72 in the first half, 1.31 in the second)' },
+  '6h':  { ok: false, gap: false, lbl: 'no clear edge',   pf: 'profit factor 1.05', txt: '2,749 flips on 44 coins, 55% closed in profit, profit factor 1.05 — it made money in the first half (1.17) and lost in the second (0.92), so it is not counted as working' },
+  '12h': { ok: true,  gap: false, lbl: 'made money',      pf: 'profit factor 1.42', txt: '2,197 flips on 44 coins since 2021, 60% closed in profit, profit factor 1.42 (1.47 in the first half, 1.38 in the second)' },
+  '1d':  { ok: true,  gap: false, lbl: 'made money',      pf: 'profit factor 1.46', txt: '1,285 flips on 44 coins since 2018, 62% closed in profit, profit factor 1.46 (1.69 in the first half, 1.30 in the second)' },
+  '1w':  { ok: false, gap: false, lbl: 'too few trades',  pf: 'only 41 trades', txt: 'only 41 flips on 44 coins since 2022 (26 closed in profit) — too few to say it works' }
+};
+/* Quality (2026-12-06, "too many wrong signals and losses"): every signal gets a grade and the page lists only the grades asked for.
+   A = a trend flip of the kind that made money in the replay; B = a flip that did not (BTC's trend already old on 4h);
+   C = a re-entry (no flip: re-opened after the last trade closed). 'A' = strict (default), 'flips' = A + B, 'all' = A + B + C. */
+function quality(){ var q = ls('occ_gold_quality', 'A'); return q === 'flips' || q === 'all' ? q : 'A'; }
+function qOk(s){ var q = quality(); if (q === 'all') return true; if (q === 'flips') return !s.re;
+  return s.grade === 'A' || (!s.re && MODE === s.tf && !tfGood(s.tf)); }      /* a losing timeframe picked on purpose still shows its flips, with the warning */
+function tfGood(tf){ return !!(TESTED[tf] && TESTED[tf].ok); }
 function setTf(v){ MODE = (TFS[v] || v === 'all') ? v : '4h'; }
-function tfList(){ return MODE === 'all' ? ['15m', '30m', '1h', '4h', '1w'] : [MODE]; }
+/* "All timeframes": strict reads only the timeframes that made money in the replay; the other two read every one */
+function tfList(){ return MODE === 'all' ? TFORDER.filter(function(t){ return quality() !== 'A' || tfGood(t); }) : [MODE]; }
 function stateTf(){ return MODE === 'all' ? '4h' : MODE; }           /* the "All my coins" waiting lines are read on this timeframe */
 function tfName(tf){ return TFLBL[tf || stateTf()]; }
 function ls(k, d){ try{ var v = localStorage.getItem(k); return v === null ? d : v; }catch(e){ return d; } }
@@ -131,7 +159,17 @@ function ownCoins(){ var D = deadCoins(); return ls('occ_gold_coins2', DEF_COINS
 /* Coins: "My own list" (the box at the bottom, never overwritten) or the top 25 / 50 / 100 by market value that trade on Binance spot against USDT */
 function listMode(){ var m = ls('occ_gold_listmode', 'own'); return /^(25|50|100)$/.test(m) ? m : 'own'; }
 function topCoins(){ try{ return JSON.parse(ls('occ_gold_top', '{}')); }catch(e){ return {}; } }
-function coins(){ var m = listMode(), T = topCoins(), D = deadCoins(); return m !== 'own' && T.list && T.list.length ? T.list.filter(function(k){ return !D[k]; }).slice(0, +m) : ownCoins(); }
+/* one coin (2026-12-05): when set, only that coin is read and listed; '' = the whole list */
+function oneCoin(){ return String(ls('occ_gold_one', '') || '').toUpperCase().replace(/[\/\-_]?(USDT|USDC|PERP)$/, '').replace(/[^A-Z0-9]/g, ''); }
+function listCoins(){ var m = listMode(), T = topCoins(), D = deadCoins(); return m !== 'own' && T.list && T.list.length ? T.list.filter(function(k){ return !D[k]; }).slice(0, +m) : ownCoins(); }
+function oneUi(){ var o = oneCoin(), i = document.getElementById('onecoin'); if (!i) return; i.value = o;
+  document.getElementById('onecoinall').style.display = o ? '' : 'none';
+  document.getElementById('onecoinlist').innerHTML = listCoins().map(function(k){ return '<option value="' + k + '">'; }).join(''); }
+function setOne(v){ v = String(v || '').toUpperCase().replace(/[\/\-_]?(USDT|USDC|PERP)$/, '').replace(/[^A-Z0-9]/g, '');
+  if (v){ var D = deadCoins(); if (D[v]){ delete D[v]; lsSet('occ_gold_dead', JSON.stringify(D)); } }
+  lsSet('occ_gold_one', v); oneUi(); LAST = 0; ALL = []; STATE = {}; KC = {}; render();
+  document.getElementById('status').textContent = (v ? 'reading ' + v + '…' : 'reading candles…'); refresh(); }
+function coins(){ var o = oneCoin(); if (o) return [o]; var m = listMode(), T = topCoins(), D = deadCoins(); return m !== 'own' && T.list && T.list.length ? T.list.filter(function(k){ return !D[k]; }).slice(0, +m) : ownCoins(); }
 var NOT_COINS = 'USDT USDC FDUSD TUSD USDE USD1 DAI USDP USDS PYUSD RLUSD BFUSD XUSD BUSD EUR EURI AEUR WBTC WBETH WETH STETH WSTETH BNSOL WEETH CBBTC';
 async function loadTop(){
   var T = topCoins(); if (T.list && T.list.length >= 100 && Date.now() - T.at < 864e5) return T;      /* once a day is enough */
@@ -147,7 +185,7 @@ async function loadTop(){
 }
 function listNote(){ var m = listMode(), T = topCoins(), box = document.getElementById('coins');
   document.getElementById('listmode').value = m;
-  box.value = coins().join(' '); box.readOnly = m !== 'own'; box.style.opacity = m !== 'own' ? .6 : 1;
+  box.value = listCoins().join(' '); box.readOnly = m !== 'own'; box.style.opacity = m !== 'own' ? .6 : 1;
   document.getElementById('savecoins').style.display = m !== 'own' ? 'none' : '';
   document.getElementById('listnote').textContent = m === 'own' ? '' : 'Showing the top ' + m + ' coins by ' + (T.by || 'market value') + ' that trade on Binance against USDT (stablecoins left out), refreshed once a day. Your own list is kept: choose "My own list" at the top to get it back and edit it.'; }
 /* Reset stamps the moment it was pressed (occ_gold_since). Signals are rebuilt from Binance candles on every refresh, so
@@ -188,14 +226,29 @@ function stDir(B, n, m){
     fl = (fl === null || l > fl || pc < fl) ? l : fl;
     d = b.c > fu ? 1 : b.c < fl ? -1 : d; return d; });
 }
+/* BTC's trend on one timeframe: side from its 20/50 EMA for every candle, plus (under _gap) how far the 20-EMA has run
+   past the 50-EMA in ATRs - small = the trend is young, large = it is already old */
+function btcTrend(btc){
+  var c = btc.map(function(b){ return b.c; }), e20 = ema(c, 20), e50 = ema(c, 50), A = atr(btc, CFG.atrLen), T = {}, G = {};
+  btc.forEach(function(b, i){ T[b.t] = e20[i] > e50[i] ? 1 : -1; G[b.t] = A[i] > 0 ? (e20[i] - e50[i]) / A[i] : 0; });
+  Object.defineProperty(T, '_gap', { value: G, enumerable: false }); return T;
+}
 /* ---- every signal and its outcome is rebuilt from the candles on each refresh: nothing is lost when the tab closes.
         Inside one candle the stop is checked BEFORE the targets (the cautious reading). ---- */
 function signalsFor(sym, B, trend, tf){
   var out = [], d = stDir(B, CFG.stLen, CFG.stMult), A = atr(B, CFG.atrLen), now = Date.now(), ms = TFS[tf];
+  var lf = B[B.length - 1].t + ms > now ? B.length - 2 : B.length - 1;            /* the last finished candle */
+  /* re-entry (2026-12-05, user's choice; NOT part of the backtest): once a trade has closed, the next finished candle on
+     which SuperTrend still points the same way and BTC's trend still agrees opens a new signal on the same side */
+  var reIdx = -1, reSide = 0;
   for (var i = 60; i < B.length - 1; i++){
-    if (d[i] === d[i-1]) continue;
+    var flip = d[i] !== d[i-1], re = !flip && reIdx >= 0 && i > reIdx && d[i] === reSide;
+    if (!flip && !re) continue;
+    if (flip) reIdx = -1;
     if (B[i].t + ms > now) continue;                 /* the flip candle must be finished */
     var side = d[i]; if (trend[B[i].t] !== side) continue; /* only with BTC's 4h 20/50 trend */
+    var gap = trend._gap && trend._gap[B[i].t] != null ? trend._gap[B[i].t] * side : null;
+    var grade = re ? 'C' : !tfGood(tf) || (TESTED[tf].gap && gap !== null && gap >= CFG.lateGap) ? 'B' : 'A';
     var en = B[i+1].o, R = CFG.stopAtr * A[i], stop = en - side * R, rem = 1, pnl = 0, hit = 0, status = 'open', ev = [], closedAt = null, exit = null, j;
     var tps = tpList(en, side, R);
     for (j = i + 1; j < Math.min(B.length, i + 1 + CFG.hold); j++){
@@ -207,14 +260,40 @@ function signalsFor(sym, B, trend, tf){
       if (rem < 1e-9){ rem = 0; status = 'all targets'; exit = tps[CFG.pieces - 1]; closedAt = b.t; break; }
     }
     var last = B[Math.min(B.length, i + 1 + CFG.hold) - 1], timeUp = i + 1 + CFG.hold <= B.length && last.t + ms <= now;
-    if (rem > 0 && timeUp){ pnl += rem * side * (last.c - en) / R; status = 'time exit' + (hit ? ' after T' + hit : ''); exit = last.c; closedAt = last.t + ms; rem = 0; }
+    if (rem > 0 && timeUp){ pnl += rem * side * (last.c - en) / R; status = 'time exit' + (hit ? ' after T' + hit : ''); exit = last.c; closedAt = last.t + ms; rem = 0; j = i + CFG.hold; }
+    if (re) status = rem > 0 ? status : status + ' (re-entry)';
+    if (rem > 0){ reIdx = -1; } else { reIdx = Math.min(j, B.length - 1); reSide = side; }
     var costR = 2 * CFG.cost * en / R, px = B[B.length - 1].c, lev = Math.max(1, Math.min(CFG.maxLev, Math.floor(CFG.riskPct / (R / en * 100))));
     var openR = rem > 0 ? rem * side * (px - en) / R : 0;
     out.push({ id: (tf === '4h' ? '' : tf + '-') + sym + '-' + B[i].t, sym: sym, tf: tf, tfMs: ms, side: side, t: B[i+1].t, entry: en, stop0: en - side * R, stop: stop, R: R, tps: tps, hit: hit, rem: rem,
       status: status, open: rem > 0, r: pnl + openR - costR, banked: pnl, ev: ev, closedAt: closedAt, exit: exit, px: px, lev: lev,
-      expires: B[i+1].t + CFG.hold * ms });
+      expires: B[i+1].t + CFG.hold * ms, re: re, grade: grade, gap: gap,
+      /* for the direction check: where the coin's SuperTrend and BTC's trend stand on the last finished candle, and how many candles the trade has used */
+      stNow: d[lf], btcNow: trend[B[lf].t] || 0, bars: Math.max(0, lf - i), hold: CFG.hold });
   }
-  return out;
+  return out.filter(qOk);
+}
+/* Direction check for a running trade that is losing (2026-12-06). It answers "is the direction still right: hold, wait or close?"
+   Replayed on 4h, 78 coins, Sep 2024 - Dec 2026, 6,287 flip trades, looked at on the first candle a trade closed 1/3 of the stop
+   distance or more in loss with no target hit yet:
+     BTC's trend turned against it      (198 trades): 7% still ended in profit; closing there did 0.02R better than holding  -> CLOSE
+     the coin's SuperTrend flipped back (862 trades): 4% ended in profit; closing and holding came out the same (0.04R)      -> CLOSE
+     both still with it, candles 1-5  (1,647 trades): 21% ended in profit; holding did 0.05R better than closing             -> HOLD
+     both still with it, candles 6-10 (1,203 trades): 10% ended in profit; holding did 0.05R better                          -> WAIT
+   So cutting early does not save money on average - the stop already does that job. The check says whether the reason for the
+   trade is still there. */
+function healthOf(s){
+  if (!s.open || s.hit) return null;
+  var u = s.side * (s.px - s.entry) / s.R; if (u > -1 / 3) return null;
+  var left = Math.max(0, s.hold - s.bars), T = s.side === 1 ? 'Long' : 'Short', lost = Math.round(-u * 100);
+  if (s.btcNow && s.btcNow !== s.side) return { v: 'CLOSE', c: 'var(--dn)', dir: 'BTC has turned ' + (s.btcNow === 1 ? 'UP' : 'DOWN') + ' — against this ' + T,
+    why: 'The reason for the trade is gone. In the 4h replay only 7% of these still ended in profit, and closing here did slightly better than waiting for the stop.' };
+  if (s.stNow && s.stNow !== s.side) return { v: 'CLOSE', c: 'var(--dn)', dir: 'the coin has flipped ' + (s.stNow === 1 ? 'UP' : 'DOWN') + ' — against this ' + T,
+    why: 'Direction is broken. In the 4h replay only 4% of these ended in profit. Closing now or leaving it to the stop came out about the same, so close it if you want the margin back. Never add to it.' };
+  if (s.bars >= 6) return { v: 'WAIT', c: 'var(--gold)', dir: 'direction still ' + (s.side === 1 ? 'UP' : 'DOWN') + ' (coin and BTC), but time is nearly up',
+    why: left + ' candle' + (left === 1 ? '' : 's') + ' left before the time exit. In the 4h replay 10% of these ended in profit. Leave the stop where it is, do not add, and do not open it new here.' };
+  return { v: 'HOLD', c: 'var(--up)', dir: 'direction still ' + (s.side === 1 ? 'UP' : 'DOWN') + ' (coin and BTC agree)',
+    why: 'Down ' + lost + '% of the way to the stop, but the reason for the trade is still there. In the 4h replay 21% of these ended in profit and holding did a little better than closing. Keep the stop, do not add, do not widen it.' };
 }
 /* % of margin for a trade: R x (stop distance %) x leverage — a full stop is about -riskPct% */
 function mPct(s){ return s.r * (s.R / s.entry * 100) * s.lev; }
@@ -257,6 +336,12 @@ function snapHtml(s, short){
     ? '⚠ <b>' + bn.toUpperCase() + ' UNDER WAY</b> on 15m toward ' + fmtP(x.tgt) + '. Don\'t open or add to the ' + sd + ' here: wait for it to stall. Trading the ' + bn + ' itself lost in testing.'
     : '👀 <b>15m stretched</b> (RSI ' + x.rsi.toFixed(0) + '): a ' + bn + ' may come. A better ' + sd + ' entry is likely after it.') + '</span></div>';
 }
+var GRADE_TXT = { A: 'Grade A: a trend flip of the kind that made money in the replay.', B: 'Grade B: a trend flip of a kind that did NOT make money in the replay (BTC\'s trend was already old, or this timeframe lost).', C: 'Grade C: a re-entry, not a flip. Re-entries made no money in the replay.' };
+function gradePill(s){ var col = s.grade === 'A' ? 'var(--up)' : s.grade === 'B' ? 'var(--gold)' : 'var(--dn)';
+  return '<span class="pill" style="border-color:' + col + ';color:' + col + '" title="' + GRADE_TXT[s.grade] + '">' + s.grade + (s.re ? ' · re-entry' : '') + '</span>'; }
+/* the direction check on a losing running trade: HOLD / WAIT / CLOSE, with what was measured */
+function healthHtml(s){ var h = healthOf(s); if (!h) return '';
+  return '<div style="border-left:3px solid ' + h.c + ';padding:2px 0 2px 8px;margin:6px 0;font-size:12px;line-height:1.45"><b style="color:' + h.c + '">DIRECTION CHECK: ' + h.v + '</b> — ' + esc(h.dir) + '.<br><span class="mut">' + esc(h.why) + (s.tf === '4h' ? '' : ' (Measured on 4h candles; not measured on ' + TFLBL[s.tf] + '.)') + '</span></div>'; }
 /* fresh = posted within the last candle, no target hit yet, and the price is still within a quarter of the stop distance of the entry */
 function isFresh(s){ return s.open && !s.hit && Date.now() - s.t < s.tfMs && Math.abs(s.px - s.entry) <= 0.25 * s.R; }
 function card(s){
@@ -265,17 +350,58 @@ function card(s){
   /* is the entry still there? Only while no target is hit and the price is within a quarter of the stop distance of the entry */
   var badge = !s.open ? '' : isFresh(s) ? '<span class="pill" style="border-color:var(--up);color:var(--up)">NEW · entry still open</span>'
                                   : '<span class="pill" style="color:var(--mut)">entry passed — do not chase</span>';
-  return '<div class="sig ' + cls + '" data-id="' + esc(s.id) + '"><div class="top"><span><b class="sym">' + esc(s.sym) + '/USDT</b> <span class="' + (s.side === 1 ? 'up' : 'dn') + '">' + (s.side === 1 ? 'Long' : 'Short') + '</span> <span class="pill">Lev x' + s.lev + '</span> <span class="pill" style="border-color:var(--gold);color:var(--gold)">' + TFLBL[s.tf] + '</span></span>' +
+  return '<div class="sig ' + cls + '" data-id="' + esc(s.id) + '"><div class="top"><span><b class="sym">' + esc(s.sym) + '/USDT</b> <span class="' + (s.side === 1 ? 'up' : 'dn') + '">' + (s.side === 1 ? 'Long' : 'Short') + '</span> <span class="pill">Lev x' + s.lev + '</span> <span class="pill" style="border-color:var(--gold);color:var(--gold)">' + TFLBL[s.tf] + '</span> ' + gradePill(s) + '</span>' +
     '<b class="' + (m >= 0 ? 'up' : 'dn') + '">' + pct(m) + '</b></div>' +
-    (badge ? '<div class="row">' + badge + '</div>' : '') + (s.open ? snapHtml(s) : '') +
+    (badge ? '<div class="row">' + badge + '</div>' : '') + (s.open ? healthHtml(s) + snapHtml(s) : '') +
     (s.open ? '<div class="row"><span>Market price <b style="font-size:15px" class="' + (s.side * (s.px - s.entry) >= 0 ? 'up' : 'dn') + '">' + fmtP(s.px) + '</b></span><span class="mut">' + pct((s.px - s.entry) / s.entry * 100) + ' from entry</span></div>'
             : s.exit !== null ? '<div class="row"><span>Closed at <b>' + fmtP(s.exit) + '</b></span></div>' : '') +
     '<div class="row"><span>Entry <b>' + fmtP(s.entry) + '</b></span><span>Stop Loss <b class="dn">' + fmtP(s.stop0) + '</b></span></div>' +
     '<div class="tps">' + s.tps.map(function(p, i){ return '<div class="tp' + (i < s.hit ? ' hit' : '') + '">T' + (i + 1) + '<br>' + fmtP(p) + '</div>'; }).join('') + '</div>' +
     '<div class="row mut"><span>' + esc(state) + '</span><span>' + (usd >= 0 ? '+' : '−') + '$' + Math.abs(usd).toFixed(0) + '</span></div>' +
     '<div class="row mut"><small>Posted ' + ago(s.t) + ' ago' + (s.open ? ' · time exit in ' + ago(2 * Date.now() - s.expires) : '') + '</small>' +
-    '<button data-copy="' + esc(sigText(s)) + '">Copy</button></div></div>';
+    '<span><button data-an="' + esc(s.id) + '" title="Claude reads this signal (side, entry, stop, targets, trend, where the price is now) and writes a short analysis under the card. Uses your own Anthropic API key, kept in this browser.">' + (AN[s.id] && AN[s.id].busy ? 'Analysing…' : '🤖 Analyse') + '</button> ' +
+    '<button data-copy="' + esc(sigText(s)) + '">Copy</button></span></div>' + anHtml(s) + '</div>';
 }
+/* 🤖 Analyse (2026-12-05): per signal, on request. The answer is kept by signal id so the one-minute repaint does not lose it. */
+var AN = {};
+function anKey(){ try{ return localStorage.getItem('anthropicKey') || ''; }catch(e){ return ''; } }
+function anHtml(s){ var a = AN[s.id]; if (!a) return '';
+  if (a.needKey) return '<div class="row" style="display:block;margin-top:8px"><small class="mut">Paste your Anthropic API key (console.anthropic.com). It is kept in this browser only and sent only to Anthropic.</small><br><input type="password" data-ankeyin="' + esc(s.id) + '" placeholder="sk-ant-…" style="width:60%"> <button data-ankey="' + esc(s.id) + '">Save &amp; analyse</button></div>';
+  return '<div style="margin-top:8px;padding:8px;border:1px solid var(--line,#2b3445);border-radius:8px;white-space:pre-wrap;font-size:13px;line-height:1.45">' + (a.busy ? '<span class="mut">Claude is reading this signal…</span>' : esc(a.text || '')) + (a.busy ? '' : '<div class="mut" style="margin-top:6px"><small>' + (a.at ? 'Analysed ' + new Date(a.at).toLocaleTimeString() + ' · ' : '') + 'paper analysis, not financial advice · <a href="#" data-anx="' + esc(s.id) + '">hide</a></small></div>') + '</div>'; }
+async function anRun(id){
+  var s = ALL.filter(function(x){ return x.id === id; })[0]; if (!s) return;
+  var key = anKey(); if (!key){ AN[id] = { needKey: true }; render(); return; }
+  AN[id] = { busy: true }; render();
+  var st = STATE[s.sym] || null, m = mPct(s);
+  var ctx = { coin: s.sym + '/USDT', timeframe: s.tf, side: s.side === 1 ? 'long' : 'short', reEntry: !!s.re, postedAgo: ago(s.t), entry: s.entry, stopLossOriginal: s.stop0, stopNow: s.stop, targets: s.tps, targetsHit: s.hit,
+    status: s.open ? 'running' : s.status, marketPrice: s.px, pctFromEntry: +((s.px - s.entry) / s.entry * 100).toFixed(2), resultR: +s.r.toFixed(2), resultPctOfMargin: +m.toFixed(2), leverage: s.lev,
+    entryStillOpen: s.open ? isFresh(s) : false, timeExitIn: s.open ? ago(2 * Date.now() - s.expires) : null,
+    btcTrend: BTCDIR === 1 ? 'up' : BTCDIR === -1 ? 'down' : 'unknown',
+    coinNow: st ? { supertrendSide: st.d === 1 ? 'up' : 'down', flipPrice: st.line, atr14: st.atr } : null,
+    grade: s.grade + ' — ' + GRADE_TXT[s.grade], timeframeReplay: TESTED[s.tf] ? TESTED[s.tf].txt : 'not tested',
+    directionCheck: (function(h){ return h ? { verdict: h.v, direction: h.dir, measured: h.why } : 'not in loss by a third of the stop distance, or a target is already hit'; })(healthOf(s)),
+    rule: 'Entry on a SuperTrend 10/2 flip that agrees with the BTC 20/50 EMA trend (or, grade C, a same-side re-entry after the last trade closed); stop 3 ATR; five targets 0.5R apart, 20% out at each; stop to entry after T1; time exit after 10 candles. Replay Dec 2026 with fees in: 4h flips +0.06R a trade (profit factor 1.29), grade A 4h flips +0.10R (1.51), re-entries about zero (0.98).' };
+  try{
+    var mod = await import('https://esm.sh/@anthropic-ai/sdk'), client = new mod.default({ apiKey: key, dangerouslyAllowBrowser: true });
+    var res = await client.messages.create({ model: 'claude-opus-5-5', max_tokens: 1200,
+      system: 'You are a disciplined crypto technical analyst reviewing ONE rule-based trade signal for a trader. Write a short, plain-English analysis in 5 labelled lines: Setup (what the signal is and how far it has run), Now (where price is against entry, stop and the next target), Risk (what would prove it wrong, and the reward-to-risk left from the current price), Action (for someone already in: hold, trail or take profit; for someone not in: whether the entry is still reasonable or it should not be chased), Confidence (low / medium / high and why). Use the numbers given; do not invent data you were not given. Be honest when the evidence is weak. No preamble, no markdown symbols. This is paper analysis, not financial advice.',
+      messages: [{ role: 'user', content: 'Signal as JSON (' + new Date().toISOString() + '):\n' + JSON.stringify(ctx) }] });
+    AN[id] = { at: Date.now(), text: res.stop_reason === 'refusal' ? 'Claude declined this request.' : res.content.filter(function(c){ return c.type === 'text'; }).map(function(c){ return c.text; }).join('\n') };
+  }catch(e){
+    if (e && e.status === 401){ try{ localStorage.removeItem('anthropicKey'); }catch(x){} AN[id] = { needKey: true }; }
+    else AN[id] = { text: 'Could not get the analysis: ' + ((e && e.message) || e) };
+  }
+  render();
+}
+document.addEventListener('click', function(e){ var t = e.target; if (!t || !t.dataset) return;
+  if (t.dataset.an){ anRun(t.dataset.an); }
+  else if (t.dataset.ankey){ var i = document.querySelector('[data-ankeyin="' + t.dataset.ankey + '"]'), v = i && i.value.trim(); if (v){ try{ localStorage.setItem('anthropicKey', v); }catch(x){} anRun(t.dataset.ankey); } }
+  else if (t.dataset.anx){ e.preventDefault(); delete AN[t.dataset.anx]; render(); } });
+/* refresh interval (2026-12-05): one setting shared by every OCC page in this browser — 30 sec, 1 min, 1 min 30 sec, 2 min or 5 min */
+function rfSec(){ var v = 60; try{ v = +localStorage.getItem('occ_refresh_sec') || 60; }catch(e){} return v >= 30 && v <= 600 ? v : 60; }
+function rfSel(){ return '<select class="occrf" title="How often this page re-reads the market by itself. The same setting is used by every OCC page in this browser.">' + [[30,'30 sec'],[60,'1 min'],[90,'1 min 30 sec'],[120,'2 min'],[300,'5 min']].map(function(o){ return '<option value="' + o[0] + '"' + (rfSec() === o[0] ? ' selected' : '') + '>auto-refresh ' + o[1] + '</option>'; }).join('') + '</select>'; }
+document.addEventListener('change', function(e){ var t = e.target; if (t && t.classList && t.classList.contains('occrf')){ try{ localStorage.setItem('occ_refresh_sec', t.value); }catch(x){} } });
+
 var ALL = [], LAST = 0, BUSY = false, STATE = {}, BTCDIR = 0;
 /* where a coin stands now, from its finished 4h candles: Supertrend side, the band a close must cross to flip it, and the ATR */
 function coinState(B){
@@ -301,7 +427,7 @@ function renderCoins(){
       var m = mPct(s);
       return { rank: isFresh(s) ? 0 : 1, key: -s.t, sym: sym, html: '<td>' + fmtP(st.px) + '</td><td>' + sideTxt(s.side) + ' <span class="pill">x' + s.lev + '</span> <span class="pill" style="border-color:var(--gold);color:var(--gold)">' + TFLBL[s.tf] + '</span></td><td>' + fmtP(s.entry) + '</td><td class="dn">' + fmtP(s.stop) + '</td>' +
         s.tps.map(function(p, i){ return '<td class="' + (i < s.hit ? 'hit' : '') + '">' + fmtP(p) + (i < s.hit ? ' ✓' : '') + '</td>'; }).join('') +
-        '<td class="note"><b class="up">Running</b> · ' + (isFresh(s) ? 'entry still open' : 'entry passed') + (s.hit ? ' · T' + s.hit + ' reached' : '') + snapHtml(s, 1) + (nOpen[sym] > 1 ? ' · +' + (nOpen[sym] - 1) + ' more on other timeframes (see Running trades)' : '') + ' · <span class="' + (m >= 0 ? 'up' : 'dn') + '">' + pct(m) + '</span></td>' };
+        '<td class="note"><b class="up">Running</b> · ' + (isFresh(s) ? 'entry still open' : 'entry passed') + (s.hit ? ' · T' + s.hit + ' reached' : '') + (function(h){ return h ? ' · <b style="color:' + h.c + '" title="' + esc(h.dir + '. ' + h.why) + '">check: ' + h.v + '</b>' : ''; })(healthOf(s)) + snapHtml(s, 1) + (nOpen[sym] > 1 ? ' · +' + (nOpen[sym] - 1) + ' more on other timeframes (see Running trades)' : '') + ' · <span class="' + (m >= 0 ? 'up' : 'dn') + '">' + pct(m) + '</span></td>' };
     }
     if (st.d !== BTCDIR){                       /* the coin runs against BTC: its next flip would be a signal */
       var side = BTCDIR, en = st.line, R = CFG.stopAtr * st.atr, dist = (en / st.px - 1) * 100, tp = '';
@@ -348,7 +474,7 @@ function render(){
     kpi('Win rate', n ? (wins.length / n * 100).toFixed(0) + '%' : '—') + kpi('Average per trade', n ? pct(net / n) : '—', n ? sg(net) : '') +
     kpi('Profit factor', gl > 0 ? (gp / gl).toFixed(2) : '—');
   document.getElementById('sincenote').innerHTML = since() ? 'Records start ' + new Date(since()).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) + ' (last Reset) — earlier signals are not counted. <button id="showold" title="Brings back the signals and results from before the Reset. They are rebuilt from Binance candles, nothing was lost.">Show earlier history again</button>' : '';
-  document.getElementById('winlbl').textContent = days ? '· last ' + (days === 1 ? '24 hours' : days + ' days') + ' · % of margin, fees in' : '· everything loaded (' + (MODE === 'all' ? 'all timeframes mixed: 5 days of 15-min up to years of weekly' : 'about ' + Math.round(CFG.candles * TFS[MODE] / 864e5) + ' days') + ') · % of margin, fees in';
+  document.getElementById('winlbl').textContent = days ? '· last ' + (days === 1 ? '24 hours' : days + ' days') + ' · % of margin, fees in' : '· everything loaded (' + (MODE === 'all' ? 'the listed timeframes mixed, each as far back as its 500 candles go' : 'about ' + Math.round(CFG.candles * TFS[MODE] / 864e5) + ' days') + ') · % of margin, fees in';
   document.getElementById('board').textContent = closed.slice(0, 40).map(function(s){ var p = mPct(s); return (s.sym + 'USDT').padEnd(12) + ':' + pct(p).padStart(9) + ' ' + (p > 0 ? '🟢' : '🚫') + '  ' + s.status; }).join('\n') || (since() ? 'No closed signals since the Reset yet.' : 'No closed signals in this window yet.');
   var fresh = open.filter(isFresh), running = open.filter(function(s){ return !isFresh(s); });
   patch('fresh', fresh, '<div class="mut">No fresh signal right now. Nothing to enter until the next candle close.</div>');
@@ -366,7 +492,7 @@ function notifyNew(){
   ALL.forEach(function(s){
     if (seen[s.id]) return; seen[s.id] = 1; ch = true;
     if (!first && s.open && Date.now() - s.t < s.tfMs && window.Notification && Notification.permission === 'granted'){
-      try{ new Notification('OCC signal: ' + s.sym + ' ' + (s.side === 1 ? 'Long' : 'Short'), { body: 'Entry ' + fmtP(s.entry) + ' · Stop ' + fmtP(s.stop0) + ' · T1 ' + fmtP(s.tps[0]) }); }catch(e){} }
+      try{ new Notification((s.re ? '🔁 OCC RE-ENTRY: ' : 'OCC signal: ') + s.sym + ' ' + (s.side === 1 ? 'Long' : 'Short') + (s.tf && s.tf !== '4h' ? ' (' + s.tf + ')' : ''), { body: (s.re ? 'Re-opened after the last trade closed, trend unchanged. ' : '') + 'Entry ' + fmtP(s.entry) + ' · Stop ' + fmtP(s.stop0) + ' · T1 ' + fmtP(s.tps[0]) }); }catch(e){} }
   });
   if (ch){ var ids = Object.keys(seen); if (ids.length > 3000) ids.slice(0, ids.length - 3000).forEach(function(k){ delete seen[k]; }); lsSet('occ_gold_seen', JSON.stringify(seen)); }
 }
@@ -400,8 +526,7 @@ async function refresh(){
     for (var q = 0; q < tfs.length; q++){
       var tf = tfs[q], D = await loadTf(tf, list, function(t, n, of){ if (!quiet) st.textContent = 'reading ' + TFLBL[t] + ' candles… ' + n + ' / ' + of + (tfs.length > 1 ? ' (step ' + (q + 1) + ' of ' + tfs.length + (q ? ' — signals read so far are shown below' : '') + ')' : ''); });
       if (mode0 !== MODE || list.join(' ') !== coins().join(' ')){ BUSY = false; return refresh(); }   /* the timeframe was switched while reading */
-      var btc = D.B.BTC, c = btc.map(function(b){ return b.c; }), e20 = ema(c, 20), e50 = ema(c, 50), trend = {};
-      btc.forEach(function(b, i){ trend[b.t] = e20[i] > e50[i] ? 1 : -1; });
+      var btc = D.B.BTC, trend = btcTrend(btc);
       dirs[tf] = trend[btc[btc.length - 1].t];
       if (!live){ live = {}; Object.keys(D.B).forEach(function(k){ var B = D.B[k]; live[k] = B[B.length - 1].c; }); nx = btc[btc.length - 1].t + TFS[tf]; }
       else Object.keys(D.B).forEach(function(k){ var b = D.B[k][D.B[k].length - 1], p = live[k]; if (p > 0){ b.c = p; if (p > b.h) b.h = p; if (p < b.l) b.l = p; } });
@@ -420,28 +545,47 @@ async function refresh(){
   }catch(e){ st.textContent = 'Could not reach the market data (' + (e && e.message || e) + ') — retrying in a minute.'; }
   BUSY = false;
 }
-/* same rule replayed Nov 2024 - Nov 2026 on 20 major coins, candles built from 15m data, fees in */
-var BT_PF = { '15m': '0.70', '30m': '0.83', '1h': '0.80' };
-function rules(){ document.getElementById('rules').innerHTML =
-  (MODE === 'all' ? '<b style="color:var(--gold)">You are on ALL timeframes together: the same rule is run on 15-min, 30-min, 1h, 4h and weekly candles and every signal is listed, with its timeframe on the card. Replayed on 2 years and 20 coins with fees in, only 4h made money (profit factor 1.30); 15-min (0.70), 30-min (0.83) and 1h (0.80) lost, and weekly is not tested. A coin can have several trades at once, even a long on one timeframe and a short on another, because each follows BTC\'s trend on its own timeframe. Do not take them all: each one risks about ' + CFG.riskPct + '% of its margin.</b><br>'
-   : MODE === '4h' ? '' : '<b style="color:var(--gold)">You are on ' + tfName() + ' signals. ' + (BT_PF[MODE] ? 'Replayed on 2 years and 20 coins with fees in, the ' + tfName() + ' version LOST money (profit factor ' + BT_PF[MODE] + '); only 4h made money (1.30). ' : 'The backtest below was done on 4h candles only — the ' + tfName() + ' version is NOT tested. ') + (MODE === '1w' ? 'Expect very few signals, very wide stops, trades that last weeks, and no signals at all for coins with under about 60 weeks of history.' : 'Expect more signals, more false ones, smaller moves, and fees eating a bigger share.') + '</b><br>') +
+/* the timeframe menu says what the replay found for each one */
+function tfOptions(){
+  var el = document.getElementById('tf'), good = TFORDER.filter(tfGood).map(function(t){ return TFLBL[t]; }).join(' + ');
+  el.innerHTML = '<option value="all">' + (quality() === 'A' ? 'All timeframes that made money (' + good + ')' : 'ALL ' + TFORDER.length + ' timeframes together (most signals, most losses)') + '</option>' +
+    TFORDER.map(function(t){ var T = TESTED[t]; return '<option value="' + t + '">' + TFLBL[t] + ' — ' + (T ? T.lbl + ' in the replay (' + T.pf + ')' : 'not tested') + '</option>'; }).join('');
+  el.value = MODE;
+}
+function rules(){
+  var q = quality(), T = TESTED[MODE], losers = TFORDER.filter(function(t){ return !tfGood(t); }).map(function(t){ return TFLBL[t] + (TESTED[t] ? ' (' + TESTED[t].pf + ')' : ' (not tested)'); }).join(', ');
+  var warn = MODE === 'all'
+    ? (q === 'A' ? 'You are on the timeframes that made money in the replay: ' + tfList().map(function(t){ return TFLBL[t]; }).join(', ') + '. The others are left out because they did not: ' + losers + '.'
+                 : '<b style="color:var(--gold)">You are on ALL ' + TFORDER.length + ' timeframes together. These ones did not make money in the replay: ' + losers + '. Most of the wrong signals come from them. Set Quality to Strict to leave them out.</b>')
+    : (T && T.ok ? 'You are on ' + tfName() + ' signals. Replay: ' + T.txt + '.'
+                 : '<b style="color:var(--gold)">You are on ' + tfName() + ' signals. ' + (T ? 'This timeframe did not pass the replay: ' + T.txt + '.' : 'This timeframe is not tested.') + ' Its signals are grade B.</b>');
+  var qtxt = q === 'A' ? '<b>Quality: Strict.</b> Only grade A signals are listed: a trend flip' + (TESTED['4h'].gap ? ', and on 4h only while BTC\'s trend is still young (its 20-EMA less than ' + CFG.lateGap + ' ATR past its 50-EMA)' : '') + '. Re-entries are left out.'
+           : q === 'flips' ? '<b>Quality: Standard.</b> Every trend flip is listed (grades A and B). Re-entries are left out.'
+           : '<b style="color:var(--gold)">Quality: Everything.</b> Flips and re-entries are all listed (grades A, B and C). Re-entries were 62% of all signals in the replay and made no money.';
+  document.getElementById('rules').innerHTML = warn + '<br>' + qtxt + '<br>' +
+  '<b>What the replay found</b> (4h, 78 coins, Sep 2024 – Dec 2026, 16,826 signals, fees in; R = the stop distance):<br>' +
+  '&nbsp;· Grade A, flip while BTC\'s trend is young: 4,714 signals, 61% closed in profit, +0.10R a trade, profit factor 1.51 (1.72 in the first half, 1.31 in the second).<br>' +
+  '&nbsp;· Grade B, flip when BTC\'s trend is already old: 1,670 signals, 54% in profit, −0.04R a trade, profit factor 0.85.<br>' +
+  '&nbsp;· Grade C, re-entries: 10,442 signals, 54% in profit, −0.005R a trade, profit factor 0.98. They were most of the signals and none of the profit.<br>' +
+  '&nbsp;· The young-trend rule only helped on 4h. On 12h and daily candles it made no difference, so there every flip is grade A.<br>' +
+  '&nbsp;· Timeframes, flips only: ' + TFORDER.map(function(t){ return TFLBL[t] + ' ' + TESTED[t].lbl + ' (' + TESTED[t].pf + ')'; }).join('; ') + '.<br>' +
   'Entry: the coin\'s ' + (MODE === 'all' ? '' : tfName() + ' ') + 'Supertrend (' + CFG.stLen + '/' + CFG.stMult + ') flips, in the direction of BTC\'s ' + (MODE === 'all' ? 'trend on the same timeframe' : tfName() + ' trend') + ' (20-EMA against 50-EMA). The entry price is the open of the next candle.<br>' +
   'Stop loss: ' + CFG.stopAtr + ' × the 14-candle ATR from the entry. Targets: five, each half the stop distance apart, one fifth of the position at each' + (CFG.beAfterT1 ? '; the stop moves to the entry after target 1' : '') + '.<br>' +
   'Leverage: chosen so that a full stop costs about ' + CFG.riskPct + '% of the margin (never above x' + CFG.maxLev + '). Time exit: ' + CFG.hold + ' candles' + (MODE === 'all' ? ' of the signal\'s own timeframe' : ' (' + (CFG.hold * TFS[MODE] / 3600e3) + ' hours)') + '.<br>' +
-  '4h backtest (Sep 2023 – Nov 2026, 16 coins, 1,839 signals, fees in): +0.29% a trade, profit factor 1.18, 58% of trades closed in profit. Tighter stops of 1–2 ATR came out about breakeven. This was the best of 8 variants tried, so expect less live.<br>' +
-  'Results are rebuilt from Binance spot candles on every refresh. Inside one candle the stop is counted before the targets. Costs: ' + (CFG.cost * 100).toFixed(2) + '% a side.'; }
-/* one time: open on ALL timeframes together, the setting with the most signals; after that the page keeps whatever is chosen */
+  '<b>Direction check.</b> A running trade that is a third of the way to its stop or worse, with no target hit, gets a line: HOLD (the coin and BTC still point its way), WAIT (still pointing its way but the time exit is close) or CLOSE (the coin has flipped back, or BTC\'s trend has turned). Measured on 4h: after a flip back only 4% of trades still ended in profit, after a BTC turn 7%, with direction intact 21% early and 10% late. Closing early did not save money on average — the stop already does that — so the check tells you whether the reason for the trade is still there, not how to avoid the loss.<br>' +
+  'These numbers come from one replay of past prices on coins that still trade today, so expect less live. Results are rebuilt from Binance spot candles on every refresh. Inside one candle the stop is counted before the targets. Costs: ' + (CFG.cost * 100).toFixed(2) + '% a side.'; }
+/* one time, on the first visit: open on "All timeframes" — under Strict that means the timeframes that made money in the replay */
 if (!ls('occ_gold_all1', '')){ lsSet('occ_gold_all1', '1'); lsSet('occ_gold_tf', 'all'); }
 function moreHint(){ var h = document.getElementById('morehint'), a = MODE !== 'all', b = listMode() === '25' || listMode() === '50';
   h.style.display = a || b ? '' : 'none';
-  h.innerHTML = '<b style="color:var(--gold)">Few signals?</b> You are looking at ' + (a ? 'the ' + tfName() + ' signals only' : 'all timeframes') + (b ? ', for the top ' + listMode() + ' coins only' : '') + '. ' +
-    (a ? '<button id="goall">Show ALL timeframes together</button> ' : '') + (b ? '<button id="go100">Use the Top 100 coins</button>' : ''); }
+  h.innerHTML = '<b style="color:var(--gold)">Few signals?</b> You are looking at ' + (a ? 'the ' + tfName() + ' signals only' : 'the tested timeframes') + (b ? ', for the top ' + listMode() + ' coins only' : '') + '. Fewer, better signals is what Strict is for. ' +
+    (a ? '<button id="goall">' + (quality() === 'A' ? 'Show all timeframes that made money' : 'Show ALL timeframes together') + '</button> ' : '') + (b ? '<button id="go100">Use the Top 100 coins</button>' : ''); }
 document.addEventListener('click', function(e){ var id = e.target && e.target.id, el;
   if (id === 'showold'){ try{ localStorage.removeItem('occ_gold_since'); }catch(err){} LAST = 0; refresh(); }
   if (id === 'goall'){ el = document.getElementById('tf'); el.value = 'all'; el.onchange(); }
   if (id === 'go100'){ el = document.getElementById('listmode'); el.value = '100'; el.onchange(); } });
-setTf(ls('occ_gold_tf', '4h')); rules();
-document.getElementById('tf').value = MODE; moreHint();
+setTf(ls('occ_gold_tf', '4h')); document.getElementById('quality').value = quality(); tfOptions(); rules(); moreHint();
+document.getElementById('quality').onchange = function(){ lsSet('occ_gold_quality', this.value); tfOptions(); rules(); moreHint(); LAST = 0; ALL = []; STATE = {}; render(); document.getElementById('status').textContent = 'reading candles…'; refresh(); };
 document.getElementById('tf').onchange = function(){ setTf(this.value); lsSet('occ_gold_tf', MODE); rules(); moreHint(); LAST = 0; ALL = []; STATE = {}; render(); document.getElementById('status').textContent = 'reading candles…'; refresh(); };
 listNote();
 document.getElementById('listmode').onchange = async function(){
@@ -459,10 +603,30 @@ document.getElementById('reset').onclick = function(){
   try{ Object.keys(localStorage).forEach(function(k){ if (k.indexOf('occ_gold_') === 0) localStorage.removeItem(k); }); }catch(e){}
   lsSet('occ_gold_since', String(Date.now()));
   location.reload(); };
-document.getElementById('savecoins').onclick = function(){ if (listMode() !== 'own') return; lsSet('occ_gold_coins2', document.getElementById('coins').value.trim() || DEF_COINS); refresh(); };
+/* Save coins (2026-12-05, "not added my own coin"): accepts BTC, btcusdt, BTC/USDT, commas; a coin you type is taken off the
+   "no longer traded" list (it would otherwise stay hidden for good); saving always switches to your own list; the status line
+   says what was added. A coin with no Binance spot USDT market still shows under "no data for". */
+document.getElementById('onecoingo').onclick = function(){ setOne(document.getElementById('onecoin').value); };
+document.getElementById('onecoinall').onclick = function(){ setOne(''); };
+document.getElementById('onecoin').addEventListener('keydown', function(e){ if (e.key === 'Enter') setOne(this.value); });
+document.getElementById('onecoin').addEventListener('change', function(){ setOne(this.value); });
+setTimeout(oneUi, 0);
+document.getElementById('savecoins').onclick = function(){
+  var raw = document.getElementById('coins').value.toUpperCase().split(/[\s,;]+/), seen = {}, L = [];
+  raw.forEach(function(k){ k = k.replace(/[\/\-_]?(USDT|USDC|PERP)$/, '').replace(/[^A-Z0-9]/g, ''); if (k && !seen[k]){ seen[k] = 1; L.push(k); } });
+  if (!L.length) L = DEF_COINS.split(' ');
+  var before = {}; ownCoins().forEach(function(k){ before[k] = 1; });
+  var D = deadCoins(); L.forEach(function(k){ delete D[k]; }); lsSet('occ_gold_dead', JSON.stringify(D));
+  lsSet('occ_gold_coins2', L.join(' ')); lsSet('occ_gold_listmode', 'own');
+  var added = L.filter(function(k){ return !before[k]; });
+  listNote(); LAST = 0; ALL = []; STATE = {}; KC = {}; render();
+  document.getElementById('status').textContent = 'Saved ' + L.length + ' coins' + (added.length ? ' — added ' + added.join(', ') : '') + '. Reading candles…';
+  refresh(); };
 document.getElementById('alerts').onclick = function(){ if (!window.Notification){ this.textContent = 'Alerts not supported here'; return; } var b = this; Notification.requestPermission().then(function(p){ b.textContent = p === 'granted' ? 'Desktop alerts are on' : 'Alerts were blocked by the browser'; }); };
 document.addEventListener('click', function(e){ var t = e.target; if (t && t.dataset && t.dataset.copy){ try{ navigator.clipboard.writeText(t.dataset.copy); t.textContent = 'Copied'; setTimeout(function(){ t.textContent = 'Copy'; }, 1200); }catch(err){} } });
-refresh(); setInterval(refresh, 60e3);
+refresh(); var RFAT = Date.now(); document.getElementById('rfbox').innerHTML = rfSel();
+setInterval(function(){ if (document.querySelector('[data-ankeyin]:focus')) return;   /* do not repaint while a key is being typed */
+  if (Date.now() - RFAT >= rfSec() * 1e3){ RFAT = Date.now(); refresh(); } }, 5e3);
 
 /* ================= Channel check: the Telegram channel's signals, scored with the losses in =================
    The local server reads the channel's public preview page (GET /tg-channel). Nothing is posted anywhere. */

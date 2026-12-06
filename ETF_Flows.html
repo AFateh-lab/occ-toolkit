@@ -21,7 +21,7 @@ footer{color:var(--dim);font-size:12px;padding:6px 20px 30px;max-width:1300px;ma
 <header><svg width="36" height="36" viewBox="0 0 64 64" aria-label="logo" style="flex:0 0 auto"><defs><linearGradient id="efg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#16a34a"/><stop offset="1" stop-color="#0ea5e9"/></linearGradient></defs><rect width="64" height="64" rx="14" fill="url(#efg)"/><rect x="11" y="30" width="7" height="14" rx="2" fill="#fff"/><rect x="21" y="22" width="7" height="22" rx="2" fill="#fff"/><rect x="31" y="34" width="7" height="10" rx="2" fill="#fff" opacity=".55"/><rect x="41" y="16" width="7" height="28" rx="2" fill="#fff"/><path d="M10 52 H54" stroke="#fff" stroke-width="3" stroke-linecap="round"/><path d="M44 8 L52 8 L52 16 M52 8 L42 18" fill="none" stroke="#fde047" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg><b class="t">OCC ETF Flows</b><span class="m">US SPOT BTC · ETH ETFs</span>
 <nav><a href="OCC_Kit_Spot.html">🟢 Spot kit</a><a href="OCC_Kit_Futures.html">⚡ Futures kit</a><a href="OCC_Kit_CoinM_Grid.html">🪙 Coin-M + Grid kit</a><a href="OCC_Toolkit_Power_v4.html">OCC Toolkit ↗</a></nav></header>
 <main><div id="boards"></div></main>
-<footer>Data from the issuers' own fund pages (IBIT, BITB, ETHA, ETHW), read by your OCC server — no key. Built by kits_src/build.py from the main kit's 💵 ETF flows tab. Analysis only, not advice.</footer>
+<footer>Daily flows from the issuers' own fund pages (IBIT, BITB, ETHA, ETHW), read by your OCC server — no key. The bar-by-bar panel reads trading in the ETFs' shares from Yahoo Finance's chart feed. Built by kits_src/build.py from the main kit's 💵 ETF flows tab. Analysis only, not advice.</footer>
 <script>
 /* ===== 💵 ETF flows panel for the kits =====
    The ETF code between the markers is copied unchanged from the main kit's 💵 ETF flows tab by kits_src/build.py.
@@ -130,7 +130,72 @@ async function svLoad(a,force){
 }
 async function svAll(force){await svLoad(ETF.asset,force);await svLoad(ETF.asset==='BTC'?'ETH':'BTC',force)}
 setInterval(()=>{if(etfKey())svAll(false)},10*60e3);
-function etfStart(){etfLoad(false);svAll(false)}
+/* ---- 🔀 Where crypto money is going: free public data, no key, read every 30 min.
+   New cash: total stablecoin supply (DefiLlama). Per coin (40 most traded Binance USDT pairs): 7-day net taker flow = aggressive buys minus
+   aggressive sells in US$ (Binance spot daily candles), 7-day change in futures open interest (Binance USDT-M), price change. BTC dominance: CoinGecko. ---- */
+const ROT={busy:false,err:'',at:0,prog:'',d:null};
+try{const c=JSON.parse(localStorage.getItem('occ_rot_cache')||'null');if(c){ROT.d=c;ROT.at=c.at}}catch(e){}
+async function rotLoad(force){
+  if(ROT.busy||(!force&&ROT.d&&Date.now()-ROT.at<30*60e3))return;
+  ROT.busy=true;ROT.err='';ROT.prog='reading the market…';if(mode==='etf')render();
+  const J=async u=>{const r=await fetch(u);if(!r.ok)throw new Error('HTTP '+r.status);return r.json()};
+  try{
+    const STB=/^(USDC|FDUSD|TUSD|USDP|DAI|BUSD|USDE|EUR|AEUR|EURI|USD1|XUSD|BFUSD|PAXG|WBTC|WBETH|BNSOL|RLUSD|USDS|PYUSD)$/;
+    /* real crypto only: a coin must also have a Binance USDT-M perpetual (this drops tokenized stocks and dollar tokens) */
+    const fx=await J('https://fapi.binance.com/fapi/v1/exchangeInfo'),PERP={};for(const x of fx.symbols)if(x.contractType==='PERPETUAL'&&x.quoteAsset==='USDT'&&x.underlyingType==='COIN')PERP[x.symbol]=1;
+    const tk=(await J('https://api.binance.com/api/v3/ticker/24hr')).filter(t=>PERP[t.symbol]&&/USDT$/.test(t.symbol)&&!/(UP|DOWN|BULL|BEAR)USDT$/.test(t.symbol)&&!STB.test(t.symbol.slice(0,-4))&&+t.quoteVolume>0)
+      .sort((a,b)=>b.quoteVolume-a.quoteVolume).slice(0,40);
+    const out=[];let at=0,done=0;
+    const one=async t=>{const sym=t.symbol,base=sym.slice(0,-4);
+      const k=await J('https://api.binance.com/api/v3/klines?symbol='+sym+'&interval=1d&limit=8');
+      const last7=k.slice(-7);let vol=0,net=0;for(const c of last7){vol+=+c[7];net+=2*(+c[10])-(+c[7])}
+      const today=k[k.length-1],net1=2*(+today[10])-(+today[7]);
+      const p7=(+today[4])/(+k[0][4])-1;
+      let oi7=null,oiv=null;try{const o=await J('https://fapi.binance.com/futures/data/openInterestHist?symbol='+sym+'&period=1d&limit=8');
+        if(o.length>1){oiv=+o[o.length-1].sumOpenInterestValue;oi7=oiv/(+o[0].sumOpenInterestValue)-1}}catch(e){}
+      out.push({c:base,px:+today[4],p7,p1:+t.priceChangePercent/100,vol,net,net1,oi7,oiv});};
+    const w=async()=>{while(at<tk.length){const t=tk[at++];try{await one(t)}catch(e){}ROT.prog='reading '+(++done)+' / '+tk.length+' coins…';if(mode==='etf'&&done%8===0)render()}};
+    await Promise.all(Array.from({length:6},w));
+    let stab=null;try{const sc=await J('https://stablecoins.llama.fi/stablecoincharts/all');const v=x=>+(x&&x.totalCirculatingUSD&&x.totalCirculatingUSD.peggedUSD||0);
+      const L=sc.length;stab={now:v(sc[L-1]),d7:v(sc[L-1])-v(sc[L-8]),d30:v(sc[L-1])-v(sc[L-31])}}catch(e){}
+    let dom=null;try{const g=await J('https://api.coingecko.com/api/v3/global');dom={btc:g.data.market_cap_percentage.btc,eth:g.data.market_cap_percentage.eth,mc:g.data.total_market_cap.usd,mc24:g.data.market_cap_change_percentage_24h_usd}}catch(e){}
+    ROT.d={at:Date.now(),coins:out,stab,dom};ROT.at=ROT.d.at;try{localStorage.setItem('occ_rot_cache',JSON.stringify(ROT.d))}catch(e){}
+  }catch(e){ROT.err=e.message||String(e)}
+  ROT.busy=false;ROT.prog='';if(mode==='etf')render();
+}
+setInterval(()=>{rotLoad(false)},5*60e3);
+document.addEventListener('click',e=>{const t=e.target.closest&&e.target.closest('[data-rot]');if(t)rotLoad(true)});
+function rotView(){
+  const e=x=>String(x==null?'':x).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const M=x=>x==null||!isFinite(x)?'–':(x>=0?'+':'−')+'$'+(Math.abs(x)>=1e9?(Math.abs(x)/1e9).toFixed(2)+'B':(Math.abs(x)/1e6).toFixed(1)+'M');
+  const P=x=>x==null||!isFinite(x)?'–':(x>=0?'+':'')+(x*100).toFixed(1)+'%';const cls=x=>x>0?'pos':x<0?'neg':'';
+  let o=`<h2 style="margin-top:26px">🔀 Where crypto money is going — the whole market, not only ETFs</h2>
+   <div style="display:flex;gap:8px;align-items:center;margin:4px 0 10px"><button data-rot="1"${ROT.busy?' disabled':''}>Refresh now</button><span style="font-size:12px;opacity:.7">${e(ROT.busy?ROT.prog:ROT.err?'could not read: '+ROT.err:ROT.at?'updated '+new Date(ROT.at).toLocaleTimeString()+' · re-read every 30 min by itself':'')}</span></div>`;
+  const D=ROT.d;if(!D||!D.coins||!D.coins.length)return o+`<div class="banner">${ROT.busy?'Reading 40 coins… about 20 seconds.':'Nothing read yet.'}</div>`;
+  const C=D.coins.filter(x=>isFinite(x.net));
+  const card=(l,v,c,sub)=>`<div class="fcell" style="padding:10px 14px;min-width:170px"><div style="font-size:11px;opacity:.7">${l}</div><div class="${c}" style="font:700 19px var(--mono)">${v}</div>${sub?`<div style="font-size:11px;opacity:.65">${sub}</div>`:''}</div>`;
+  const st=D.stab,dm=D.dom;
+  o+=`<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+    ${st?card('💵 New cash: stablecoins, 7 days',M(st.d7),cls(st.d7),'30 days '+M(st.d30)+' · total '+M(st.now).replace('+','')):''}
+    ${dm?card('🟠 Bitcoin dominance',dm.btc.toFixed(1)+'%','','ETH '+dm.eth.toFixed(1)+'% · total market '+M(dm.mc).replace('+','')+' ('+P(dm.mc24/100)+' 24h)'):''}
+    ${card('🟢 Net buying, top 40 coins, 7 days',M(C.reduce((t,x)=>t+x.net,0)),cls(C.reduce((t,x)=>t+x.net,0)),C.filter(x=>x.net>0).length+' coins bought, '+C.filter(x=>x.net<0).length+' sold')}</div>`;
+  const verdict=x=>x.net>0&&x.p7>0&&(x.oi7==null||x.oi7>0)?['🟢 Money flowing in','buyers paying up and new positions opening']
+    :x.net>0&&x.p7<=0?['🟡 Bought on the dip','buyers stepping in while the price is down']
+    :x.net<0&&x.oi7!=null&&x.oi7>0.05?['🔴 Shorts building','sellers in control and new futures positions opening']
+    :x.net<0&&x.p7<0?['🔴 Money leaving','selling with the price falling']
+    :x.net<0?['🟠 Selling into strength','price up but more selling than buying']:['⚪ Flat',''];
+  const ins=C.slice().sort((a,b)=>b.net-a.net),outs=C.slice().sort((a,b)=>a.net-b.net);
+  const nm=L=>L.slice(0,5).map(x=>`<b>${e(x.c)}</b> ${M(x.net)}`).join(', ');
+  const stTxt=st?(st.d7>0?`New cash is arriving: stablecoin supply grew ${M(st.d7)} this week, money ready to buy. `:`Cash is leaving crypto: stablecoin supply shrank ${M(st.d7)} this week. `):'';
+  o+=`<div class="banner" style="margin-bottom:10px"><b>This week:</b> ${stTxt}Most net buying in ${nm(ins.filter(x=>x.net>0))||'no coin'}. Most net selling in ${nm(outs.filter(x=>x.net<0))||'no coin'}.</div>`;
+  const row=x=>{const V=verdict(x);return `<tr><td><b>${e(x.c)}</b></td><td class="${cls(x.net)}"><b>${M(x.net)}</b></td><td class="${cls(x.net1)}">${M(x.net1)}</td><td class="${cls(x.p7)}">${P(x.p7)}</td><td class="${cls(x.oi7)}">${P(x.oi7)}</td><td>${M(x.vol).replace('+','')}</td><td>${V[0]}</td><td style="font-size:12px;opacity:.8;white-space:normal">${V[1]}</td></tr>`};
+  const head='<tr><th>Coin</th><th>Net buy, 7d</th><th>Today</th><th>Price 7d</th><th>Futures OI 7d</th><th>Volume 7d</th><th>Doing</th><th>Meaning</th></tr>';
+  o+=`<h3 style="margin:10px 0 6px">🟢 Where money is going in</h3><div style="overflow-x:auto"><table><thead>${head}</thead><tbody>${ins.filter(x=>x.net>0).slice(0,12).map(row).join('')||'<tr><td colspan="8" style="opacity:.7">No coin had more buying than selling this week.</td></tr>'}</tbody></table></div>
+    <h3 style="margin:16px 0 6px">🔴 Where money is coming out</h3><div style="overflow-x:auto"><table><thead>${head}</thead><tbody>${outs.filter(x=>x.net<0).slice(0,12).map(row).join('')}</tbody></table></div>
+    <div style="font-size:11px;opacity:.65;margin-top:8px">How to read it: <b>Net buy</b> = aggressive buy orders minus aggressive sell orders on Binance spot in US$ (who is pushing the price), not deposits; <b>Futures OI</b> = change in open futures positions (rising with selling = shorts building); <b>stablecoins</b> = new cash in crypto overall. 40 most traded Binance USDT coins. Binance is one exchange, so treat it as a strong sample, not the whole market. A reading, not personal financial advice.</div>`;
+  return o;
+}
+function etfStart(){etfLoad(false);svAll(false);rotLoad(false)}
 document.addEventListener('click',e=>{const t=e.target.closest&&e.target.closest('[data-etf]');if(!t)return;const v=t.dataset.etf;
   if(v==='re'){etfLoad(true);svLoad(ETF.asset,true)}
   else if(v==='svsave'){const k=((document.getElementById('etf_key')||{}).value||'').trim();if(k){localStorage.setItem('occ_etf_key',k);localStorage.setItem('occ_etf_src','sosovalue');svAll(true);render()}}
@@ -143,7 +208,8 @@ document.addEventListener('click',e=>{const t=e.target.closest&&e.target.closest
   else if(v==='farclear'){const all=etfFarAll();delete all[ETF.asset];localStorage.setItem('occ_etf_farside',JSON.stringify(all));render()}
   else if(v==='BTC'||v==='ETH'){ETF.asset=v;localStorage.setItem('occ_etf_asset',v);render();svLoad(v,false)}});
 document.addEventListener('change',e=>{if(e.target&&e.target.id==='etf_min'){localStorage.setItem('occ_etf_min',String(Math.max(0,+e.target.value||0)));render()}});
-function etfView(){
+function etfView(){return etfView0()+rotView()}
+function etfView0(){
   const e=x=>String(x==null?'':x).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   const M=x=>x==null||!isFinite(x)?'–':(x>=0?'+':'−')+'$'+(Math.abs(x)>=1e9?(Math.abs(x)/1e9).toFixed(2)+'B':(Math.abs(x)/1e6).toFixed(1)+'M');
   const A=x=>x==null||!isFinite(x)?'–':'$'+(x>=1e9?(x/1e9).toFixed(2)+'B':(x/1e6).toFixed(0)+'M');
@@ -233,6 +299,103 @@ function etfView(){
   /* ---- end ---- */
   function start(){ render(); etfStart(); setInterval(()=>{ if(!ETF.busy) etfLoad(false); },10*60e3); }
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',start); else start();
+})();
+
+</script>
+<script>
+/* ===== ⏱ ETF intraday panel (2026-12-07) — "see the flow every minute, hour, 2 hours, 4 hours" =====
+   What exists inside the day is TRADING in the ETFs' shares, bar by bar (GET /etf-intraday on the OCC server, Yahoo Finance's
+   public chart feed). The real creation / redemption flow is published by the issuers once per trading day — that is the daily
+   table below this panel. So this panel shows, per bar: dollars traded, and an ESTIMATE of buying against selling pressure
+   (each bar's dollars split by where it closed inside its own high-low range; a bar closing at its high counts as all buying).
+   1 / 5 / 15 / 30-minute views use 1-minute bars (last 5 sessions); 1 h / 2 h / 4 h / 1 day views use 5-minute bars (last month). */
+(function(){
+  const lsg=(k,d)=>{try{return localStorage.getItem(k)||d}catch(e){return d}},lss=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+  const BARS=[['1','1 min'],['5','5 min'],['15','15 min'],['30','30 min'],['60','1 hour'],['120','2 hours'],['240','4 hours'],['D','1 day']];
+  const I={asset:lsg('occ_etfi_asset','BTC'),bar:lsg('occ_etfi_bar','5'),fund:'ALL',busy:false,err:'',raw:{},at:{}};
+  if(!BARS.some(b=>b[0]===I.bar))I.bar='5';if(I.asset!=='ETH')I.asset='BTC';
+  const resOf=()=>(I.bar==='1'||I.bar==='5'||I.bar==='15'||I.bar==='30')?'1m':'1h';
+  const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const usd=(x,sign)=>{const a=Math.abs(x),s=x<0?'−':(sign?'+':'');return s+'$'+(a>=1e9?(a/1e9).toFixed(2)+'B':a>=1e6?(a/1e6).toFixed(1)+'M':a>=1e3?(a/1e3).toFixed(0)+'K':a.toFixed(0))};
+  const cls=x=>x>0?'pos':x<0?'neg':'';
+  function box(){let d=document.getElementById('occetfintra');if(d)return d;d=document.createElement('div');d.id='occetfintra';d.style.marginBottom='16px';
+    const m=document.querySelector('main');m.insertBefore(d,m.firstChild);return d}
+  async function load(force){
+    const key=I.asset+'|'+resOf();if(I.busy)return;if(!force&&I.raw[key]&&Date.now()-I.at[key]<(resOf()==='1m'?55e3:5*60e3))return;
+    I.busy=true;I.err='';paint();
+    try{const r=await fetch('/etf-intraday?asset='+I.asset+'&res='+resOf(),{cache:'no-store'});if(!r.ok)throw new Error(r.status===404?'the OCC server needs a restart to get this feed (close and reopen OCC ETF Flows from its Desktop shortcut)':'HTTP '+r.status);
+      const j=await r.json();if(!j.funds||!j.funds.length)throw new Error('the market feed returned no bars');I.raw[key]=j;I.at[key]=Date.now()}
+    catch(e){I.err=/Failed to fetch|NetworkError|Load failed/.test(String(e.message))?'this view needs the OCC server — open the page from the OCC ETF Flows shortcut on the Desktop':(e.message||String(e))}
+    I.busy=false;paint();
+  }
+  /* bars -> buckets of the chosen size, anchored on the 9:30 New York open */
+  function build(){
+    const j=I.raw[I.asset+'|'+resOf()];if(!j)return null;
+    const size=I.bar==='D'?'D':+I.bar,funds=j.funds.filter(f=>I.fund==='ALL'||f.ticker===I.fund),M=new Map(),lead=funds[0];
+    for(const f of funds){const off=f.gmtoffset||-18000;let pc=null;
+      for(const b of f.bars){const t=b[0],o=b[1],h=b[2],l=b[3],c=b[4],v=b[5],dv=v*(h+l+c)/3;
+        const clv=h>l?(2*c-h-l)/(h-l):(pc===null?0:Math.sign(c-pc));pc=c;
+        const loc=t+off,day=Math.floor(loc/86400),min=Math.floor((loc%86400)/60)-570,bi=size==='D'?0:Math.floor(Math.max(0,min)/size);
+        const k=day*1e4+bi;let x=M.get(k);
+        if(!x){x={k,day,t:(day*86400+(570+(size==='D'?0:bi*size))*60-off)*1e3,dv:0,net:0,by:{},o:null,c:null};M.set(k,x)}
+        x.dv+=dv;x.net+=dv*clv;const y=x.by[f.ticker]=x.by[f.ticker]||{dv:0,net:0};y.dv+=dv;y.net+=dv*clv;
+        if(f===lead){if(x.o===null)x.o=o;x.c=c}}}
+    const rows=[...M.values()].sort((a,b)=>a.k-b.k);let day=null,cum=0;
+    for(const x of rows){if(x.day!==day){day=x.day;cum=0}cum+=x.net;x.cum=cum;x.buy=(x.dv+x.net)/2;x.sell=(x.dv-x.net)/2}
+    return {j,rows,funds,lead,all:j.funds};
+  }
+  const tfmt=(t,withDay)=>{const d=new Date(t);return (withDay?d.toLocaleDateString([], {weekday:'short',day:'numeric',month:'short'})+' ':'')+(I.bar==='D'?'':d.toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}))};
+  function chart(rows){
+    const R=rows.slice(-160),n=R.length;if(!n)return'';const W=1000,H=210,mid=H/2,mx=Math.max(...R.map(x=>Math.abs(x.net)),1),cm=Math.max(...R.map(x=>Math.abs(x.cum)),1),bw=W/n;
+    let bars='',line='',seps='',pd=null;
+    R.forEach((x,i)=>{const h=Math.abs(x.net)/mx*(mid-14),xx=i*bw;
+      if(pd!==null&&x.day!==pd){seps+=`<line x1="${xx.toFixed(1)}" y1="0" x2="${xx.toFixed(1)}" y2="${H}" stroke="#2b3547" stroke-dasharray="3 4"/>`;line+=' M'}else line+=line?' L':' M';
+      pd=x.day;bars+=`<rect x="${(xx+bw*0.12).toFixed(1)}" y="${(x.net>=0?mid-h:mid).toFixed(1)}" width="${Math.max(1,bw*0.76).toFixed(1)}" height="${Math.max(0.6,h).toFixed(1)}" fill="${x.net>=0?'#22c55e':'#ef4444'}"><title>${esc(tfmt(x.t,true))} · net ${usd(x.net,true)} · traded ${usd(x.dv)}</title></rect>`;
+      line+=`${(xx+bw/2).toFixed(1)},${(mid-x.cum/cm*(mid-14)).toFixed(1)}`});
+    return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:210px;display:block;background:#0f141d;border:1px solid var(--line);border-radius:10px">
+      <line x1="0" y1="${mid}" x2="${W}" y2="${mid}" stroke="#2b3547"/>${seps}${bars}<path d="${line}" fill="none" stroke="#e9f0f8" stroke-width="1.6" vector-effect="non-scaling-stroke" opacity=".85"/></svg>
+      <div style="color:var(--dim);font-size:12px;margin-top:4px">Bars: estimated net buying (green) or selling (red) in each ${esc(BARS.find(b=>b[0]===I.bar)[1])} bar. White line: the running total for each session (it restarts every trading day; dashed lines separate the days). Last ${n} bars${rows.length>n?' of '+rows.length:''}.</div>`;
+  }
+  function paint(){
+    const keep=document.querySelector('#occetfintra .scroll'),st=keep?keep.scrollTop:0,B=build();
+    const btn=(on,attr,txt)=>`<button ${attr} class="${on?'on':''}" style="font-size:12px;padding:4px 10px">${txt}</button>`;
+    let h=`<div class="card etfcard"><h2>⏱ Inside the day — ${I.asset} ETFs, bar by bar <span style="font-weight:400;font-size:12px;color:var(--dim)">${I.busy?'reading…':I.err?'':B?'updated '+new Date(B.j.at).toLocaleTimeString():''}</span></h2>
+      <div class="banner" style="margin-bottom:10px"><b>Read this first.</b> The real ETF flow (creations minus redemptions) is published by the issuers <b>once per trading day</b> — there is no minute or hour flow number anywhere. That daily flow is the table further down. What does exist inside the day is <b>trading in the ETFs' shares</b>, and that is what this panel shows: dollars traded in each bar, and an <b>estimate</b> of buying against selling pressure. US market hours only (9:30–16:00 New York, Monday–Friday); times below are your local time.</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px">${btn(I.asset==='BTC','data-ia="BTC"','₿ BTC ETFs')}${btn(I.asset==='ETH','data-ia="ETH"','Ξ ETH ETFs')}
+        <span style="color:var(--dim);margin-left:10px">Every:</span>${BARS.map(b=>btn(I.bar===b[0],'data-ib="'+b[0]+'"',b[1])).join('')}
+        <button data-ir="1" style="font-size:12px;padding:4px 10px;margin-left:auto">Refresh</button></div>`;
+    if(I.err&&!B)h+=`<div class="banner" style="border-left-color:var(--short)">Could not read the intraday feed: ${esc(I.err)}.</div>`;
+    if(B){
+      const rows=B.rows,last=rows[rows.length-1],day=last?last.day:null,sess=rows.filter(x=>x.day===day),dv=sess.reduce((a,x)=>a+x.dv,0),net=sess.reduce((a,x)=>a+x.net,0);
+      const open=last&&I.bar!=='D'&&Date.now()-B.lead.bars[B.lead.bars.length-1][0]*1e3<(resOf()==='1m'?4*60e3:12*60e3);
+      const tile=(l,v,c,s)=>`<div class="fcell" style="padding:10px 12px;flex:1 1 170px"><div style="color:var(--dim);font-size:12px">${l}</div><div class="${c||''}" style="font-size:19px;font-weight:800;margin-top:2px">${v}</div><div style="color:var(--dim);font-size:11.5px;margin-top:2px">${s||''}</div></div>`;
+      h+=`<div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:10px"><span style="color:var(--dim)">Fund:</span>${btn(I.fund==='ALL','data-if="ALL"','All '+B.all.length+' funds')}${B.all.map(f=>btn(I.fund===f.ticker,'data-if="'+f.ticker+'"',f.ticker)).join('')}</div>`;
+      if(last)h+=`<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+        ${tile('Market',open?'OPEN':'CLOSED',open?'pos':'','last bar '+esc(tfmt(B.lead.bars[B.lead.bars.length-1][0]*1e3,true)))}
+        ${tile('Traded, last session',usd(dv),'',esc(new Date(sess[0].t).toLocaleDateString([], {weekday:'long',day:'numeric',month:'short'})))}
+        ${tile('Estimated net pressure, last session',usd(net,true),cls(net),(dv?(net/dv*100).toFixed(1):'0')+'% of what traded · '+(net>=0?'buyers stronger':'sellers stronger'))}
+        ${tile('Last '+esc(BARS.find(b=>b[0]===I.bar)[1])+' bar',usd(last.net,true),cls(last.net),'traded '+usd(last.dv)+' · '+esc(tfmt(last.t)))}</div>`;
+      h+=chart(rows);
+      const T=rows.slice().reverse().slice(0,400);
+      h+=`<div class="scroll" style="max-height:460px;overflow:auto;margin-top:12px;border:1px solid var(--line);border-radius:10px"><table><thead><tr><th>Time (yours)</th><th>Traded</th><th>Est. bought</th><th>Est. sold</th><th>Net pressure</th><th>Running total (session)</th><th>${esc(B.lead.ticker)} price</th><th>Move in bar</th></tr></thead><tbody>`+
+        T.map(x=>{const ch=x.o?(x.c/x.o-1)*100:0;return `<tr><td>${esc(tfmt(x.t,true))}</td><td>${usd(x.dv)}</td><td class="pos">${usd(x.buy)}</td><td class="neg">${usd(x.sell)}</td><td class="${cls(x.net)}"><b>${usd(x.net,true)}</b></td><td class="${cls(x.cum)}">${usd(x.cum,true)}</td><td>${x.c!==null?'$'+x.c.toFixed(2):'—'}</td><td class="${cls(ch)}">${x.o?(ch>=0?'+':'')+ch.toFixed(2)+'%':'—'}</td></tr>`}).join('')+
+        `</tbody></table></div>${rows.length>400?'<div style="color:var(--dim);font-size:12px;margin-top:4px">Newest 400 of '+rows.length+' bars.</div>':''}`;
+      /* by fund, last session */
+      const by={};sess.forEach(x=>{for(const k in x.by){const y=by[k]=by[k]||{dv:0,net:0};y.dv+=x.by[k].dv;y.net+=x.by[k].net}});
+      const fl=B.all.filter(f=>by[f.ticker]).sort((a,b)=>by[b.ticker].dv-by[a.ticker].dv);
+      if(I.fund==='ALL'&&fl.length)h+=`<div style="margin-top:14px;font-weight:700">By fund — last session</div><div style="overflow-x:auto"><table><thead><tr><th>Fund</th><th>Name</th><th>Traded</th><th>Share of trading</th><th>Est. net pressure</th><th>Price</th></tr></thead><tbody>`+
+        fl.map(f=>{const y=by[f.ticker];return `<tr><td><b>${esc(f.ticker)}</b></td><td style="color:var(--dim)">${esc(f.name)}</td><td>${usd(y.dv)}</td><td>${dv?(y.dv/dv*100).toFixed(1):'0'}%</td><td class="${cls(y.net)}"><b>${usd(y.net,true)}</b></td><td>${f.px?'$'+(+f.px).toFixed(2):'—'}</td></tr>`}).join('')+`</tbody></table></div>`;
+      h+=`<div style="color:var(--dim);font-size:12px;margin-top:10px;line-height:1.5"><b>How the estimate is made.</b> Each bar's dollars traded (volume × average price) are split by where the bar closed inside its own high–low range: a close at the high counts as all buying, at the low as all selling, in the middle as half and half. It is a pressure gauge, not money entering or leaving the fund — every share bought was also sold by someone. 1 / 5 / 15 / 30-minute views are built from 1-minute bars (last 5 sessions); 1 hour, 2 hours, 4 hours and 1 day are built from 5-minute bars (last month), so a long bar is the sum of its small ones. Funds read: ${B.all.map(f=>esc(f.ticker)).join(', ')}. Source: Yahoo Finance chart feed through your OCC server. Analysis only, not advice.</div>`;
+    }
+    h+='</div>';box().innerHTML=h;const k2=document.querySelector('#occetfintra .scroll');if(k2)k2.scrollTop=st;
+  }
+  document.addEventListener('click',e=>{const t=e.target.closest&&e.target.closest('#occetfintra button');if(!t)return;const d=t.dataset;
+    if(d.ia){I.asset=d.ia;I.fund='ALL';lss('occ_etfi_asset',I.asset);paint();load(false)}
+    else if(d.ib){I.bar=d.ib;lss('occ_etfi_bar',I.bar);paint();load(false)}
+    else if(d.if){I.fund=d.if;paint()}
+    else if(d.ir)load(true)});
+  function start(){paint();load(false);setInterval(()=>{if(!document.hidden)load(false)},20e3)}
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
 })();
 
 </script></body></html>

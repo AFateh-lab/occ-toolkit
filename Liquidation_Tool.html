@@ -49,7 +49,7 @@
     <div class="row">
       <div><label>Symbol</label><input id="sym" value="BTC" list="coinlist" placeholder="BTC, XRP, SOL…"><datalist id="coinlist"></datalist></div>
       <div><label>Swing lookback</label>
-        <select id="tf"><option value="1h">1h × 48</option><option value="4h" selected>4h × 42 (7d)</option><option value="1d">1d × 30</option></select></div>
+        <select id="tf"><option value="15m">15m × 96 (1d)</option><option value="30m">30m × 96 (2d)</option><option value="1h">1h × 48 (2d)</option><option value="2h">2h × 48 (4d)</option><option value="4h" selected>4h × 42 (7d)</option><option value="6h">6h × 40 (10d)</option><option value="12h">12h × 30 (15d)</option><option value="1d">1d × 30</option><option value="1w">1w × 26</option></select></div>
     </div>
     <button id="load">Load live data</button>
     <div id="mkt"></div>
@@ -60,6 +60,10 @@
     <div id="crowdbox"></div>
     <div id="wallbox"></div>
     <div id="srbox"></div>
+    <h2 style="margin-top:16px">Today's liquidations — every coin <span id="ltstat" style="font-size:11px;color:var(--mut);font-weight:400"></span></h2>
+    <div id="ltsum" class="note" style="margin-top:0"></div>
+    <div id="ltbox" style="max-height:420px;overflow:auto"></div>
+    <div class="note">Today's liquidations: the OCC server on this Mac records Binance's live forced-liquidation stream for all USDT-M futures and adds it up per coin since midnight (this Mac's time). Binance publishes no past liquidations, so the count starts when the server started today and stops while the server is off. Binance sends at most one liquidation per coin each second, so in a fast cascade the real total is higher: read these as minimums. Click a coin to load it above.</div>
     <h2 style="margin-top:16px">Live liquidations <span id="livestat" style="font-size:11px;color:var(--mut);font-weight:400"></span></h2>
     <div id="livesum" class="note" style="margin-top:0"></div><div id="feed" class="feed"></div>
     <div class="note">Live liquidations: Binance's public forced-liquidation stream for this coin, recorded while this page is open and kept 24 h in this browser (Binance publishes no past liquidations without an account). A ladder bar that real liquidations have already hit is marked ✓ — that cluster has been partly cleared. The stream sends at most one liquidation per coin per second, so it shows where they hit, not every one.</div>
@@ -143,7 +147,7 @@ $('calc').click();
 
 $('load').onclick=async()=>{
   const sym=await fixSym($('sym').value), tf=$('tf').value; $('sym').value=sym.replace(/USDT$/,'');
-  const n={ '1h':48,'4h':42,'1d':30 }[tf];
+  const n={ '15m':96,'30m':96,'1h':48,'2h':48,'4h':42,'6h':40,'12h':30,'1d':30,'1w':26 }[tf]||42;
   $('mkt').innerHTML='<div class="note">Loading…</div>';$('ladder').innerHTML='';
   try{
     const base='https://fapi.binance.com/fapi/v1/';
@@ -177,14 +181,24 @@ $('load').onclick=async()=>{
     const rows=Object.entries(buckets).map(([b,v])=>({px:b*step,...v}))
       .filter(r=>Math.abs(r.px-price)/price<0.12).sort((a,b)=>b.px-a.px);
     const mx=Math.max(...rows.map(r=>r.l+r.s));
+    /* estimated $ at each level (2026-12-05): every open contract has one long and one short, so each side holds the open
+       interest in $. That amount is shared out over the side's levels in proportion to their weight (all levels, not only
+       the ±12% shown). It assumes the whole open interest sits at 10x-100x, so read it as an upper estimate. */
+    const oiUsd=(+oi.openInterest)*price, sumL=Object.values(buckets).reduce((a,v)=>a+v.l,0), sumS=Object.values(buckets).reduce((a,v)=>a+v.s,0);
+    const usdM=v=>v>=1e9?'$'+(v/1e9).toFixed(2)+'B':v>=1e6?'$'+(v/1e6).toFixed(1)+'M':v>=1e3?'$'+(v/1e3).toFixed(0)+'K':'$'+v.toFixed(0);
+    rows.forEach(r=>{ r.usd=(sumL?r.l/sumL:0)*oiUsd+(sumS?r.s/sumS:0)*oiUsd; });
+    { let c=0; rows.filter(r=>r.px>price+step/2).sort((a,b)=>a.px-b.px).forEach(r=>{ c+=r.usd; r.cum=c; });
+      c=0; rows.filter(r=>r.px<price-step/2).sort((a,b)=>b.px-a.px).forEach(r=>{ c+=r.usd; r.cum=c; });
+      rows.forEach(r=>{ if(r.cum==null) r.cum=r.usd; }); }   /* the step the price is in now counts for itself only */
     const topS=rows.filter(r=>r.s).sort((a,b)=>b.s-a.s).slice(0,3);
     const topL=rows.filter(r=>r.l).sort((a,b)=>b.l-a.l).slice(0,3);
     $('mkt').innerHTML=`<div class="big acc">${fmt(price)}</div>
       <div class="note" style="margin-top:0">Mark price · Open interest ${(+oi.openInterest).toLocaleString()} ${sym.replace('USDT','')} · Funding ${(p.lastFundingRate*100).toFixed(4)}%</div>
-      <table><tr><th>Biggest clusters</th><th>Price</th><th>Distance</th><th>S/R</th></tr>
-      ${topS.map(r=>`<tr><td class="short">Short liqs (above)</td><td>${fmt(r.px)}</td><td>+${((r.px/price-1)*100).toFixed(2)}%</td><td>${srTag(r.px)}</td></tr>`).join('')}
-      ${topL.map(r=>`<tr><td class="long">Long liqs (below)</td><td>${fmt(r.px)}</td><td>${((r.px/price-1)*100).toFixed(2)}%</td><td>${srTag(r.px)}</td></tr>`).join('')}
-      </table>`;
+      <table><tr><th>Biggest clusters</th><th>Price</th><th>Distance</th><th title="Estimated value of the positions liquidated at this level">Est. amount</th><th title="Estimated total liquidated between the current price and this level">Cumulative</th><th>S/R</th></tr>
+      ${topS.map(r=>`<tr><td class="short">Short liqs (above)</td><td>${fmt(r.px)}</td><td>+${((r.px/price-1)*100).toFixed(2)}%</td><td class="short"><b>${usdM(r.usd)}</b></td><td>${usdM(r.cum)}</td><td>${srTag(r.px)}</td></tr>`).join('')}
+      ${topL.map(r=>`<tr><td class="long">Long liqs (below)</td><td>${fmt(r.px)}</td><td>${((r.px/price-1)*100).toFixed(2)}%</td><td class="long"><b>${usdM(r.usd)}</b></td><td>${usdM(r.cum)}</td><td>${srTag(r.px)}</td></tr>`).join('')}
+      </table>
+      <div class="note">Each ladder row below shows the <b>estimated amount liquidated at that price</b>, its distance from the current price in %, and the cumulative total liquidated if price travels from the current price to that level. Estimate: the open interest in $ (${usdM(oiUsd)} a side) shared over the levels by where volume traded and a 10x–100x leverage mix. Binance does not publish real positions, so treat it as an upper estimate, not a measurement.</div>`;
     let html='',placed=false; const srLeft=SR.slice().sort((a,b)=>b.p-a.p);
     const srLine=l=>`<div class="srline ${l.kind==='S'?'sup':'res'}"><span class="p">${fmt(l.p)}</span><span class="dash"></span>${l.kind==='S'?'Support':'Resistance'} · ${l.n} touches</div>`;
     for(const r of rows){
@@ -192,7 +206,7 @@ $('load').onclick=async()=>{
       if(!placed&&r.px<price){html+=`<div class="lv now"><span class="p">${fmt(price)}</span>◀ current price</div>`;placed=true}
       const tot=r.l+r.s, w=Math.max(2,tot/mx*220), col=r.s?'var(--short)':'var(--long)';
       const on=nearLevel(r.px,SR,ON/0.75);
-      html+=`<div class="lv" data-px="${r.px}"><span class="p">${fmt(r.px)}</span><span class="bar" style="width:${w}px;background:${col};opacity:${.35+.65*tot/mx}"></span>${on?'<span class="conf" title="on a support/resistance level">★</span>':''}</div>`;
+      html+=`<div class="lv" data-px="${r.px}"><span class="p">${fmt(r.px)}</span><span style="font:12px ui-monospace,monospace;width:58px;text-align:right;color:${col}" title="Distance from the current price">${r.px>=price?'+':''}${((r.px/price-1)*100).toFixed(2)}%</span><span class="bar" style="width:${w}px;background:${col};opacity:${.35+.65*tot/mx}"></span><span style="font:600 12px ui-monospace,monospace;color:${col};min-width:62px" title="Estimated ${r.s?'short':'long'} positions liquidated at this price">${usdM(r.usd)}</span><span style="font:11px ui-monospace,monospace;color:var(--mut)" title="Cumulative: estimated total liquidated if price moves from the current price to this level">total to here ${usdM(r.cum)}</span>${on?'<span class="conf" title="on a support/resistance level">★</span>':''}</div>`;
     }
     srLeft.forEach(l=>{ if(!placed&&l.p<price){html+=`<div class="lv now"><span class="p">${fmt(price)}</span>◀ current price</div>`;placed=true} html+=srLine(l); });
     $('ladder').innerHTML=html;
@@ -216,6 +230,23 @@ $('load').onclick=async()=>{
       :'<div class="note">No support or resistance level within 12% on this timeframe.</div>';
   }catch(err){$('mkt').innerHTML=`<div class="short">Error: ${err.message}. Check the coin name (e.g. XRP, ETH, SOL) or your connection.</div>`}
 };
+/* ---- today's liquidations for every coin, from the OCC server's recorder (GET /liq-today), re-read every 30 s ---- */
+async function ltLoad(){
+  const m=v=>'$'+(v>=1e9?(v/1e9).toFixed(2)+'B':v>=1e6?(v/1e6).toFixed(2)+'M':v>=1e3?(v/1e3).toFixed(1)+'K':v.toFixed(0));
+  try{
+    if(location.protocol==='file:') throw new Error('open this page from http://localhost:8080/Liquidation_Tool.html so it can reach the OCC server');
+    const r=await fetch('/liq-today',{cache:'no-store'}); if(!r.ok) throw new Error('the OCC server needs a restart to record liquidations (HTTP '+r.status+')');
+    const j=await r.json(), rows=Object.entries(j.coins||{}).map(([s,c])=>({s,l:c.l||0,sh:c.s||0,n:c.n||0,big:c.big||0,t:c.t||0,tot:(c.l||0)+(c.s||0)})).sort((a,b)=>b.tot-a.tot);
+    const L=rows.reduce((a,x)=>a+x.l,0), S=rows.reduce((a,x)=>a+x.sh,0), mx=rows.length?rows[0].tot:1;
+    $('ltstat').textContent='· '+j.status+(j.last?' · last one '+new Date(j.last).toLocaleTimeString():'');
+    $('ltsum').innerHTML=rows.length?`Since ${new Date(j.since).toLocaleTimeString()} today: <b>${m(L+S)}</b> liquidated on ${rows.length} coins · <span class="long">longs ${m(L)}</span> · <span class="short">shorts ${m(S)}</span>`
+      :'Nothing recorded yet today. The recorder has just started: liquidations appear here as they happen.';
+    $('ltbox').innerHTML=rows.length?`<table><tr><th>#</th><th>Coin</th><th>Total today</th><th>Longs liquidated</th><th>Shorts liquidated</th><th>Count</th><th>Biggest one</th><th>Last</th></tr>`+
+      rows.map((x,i)=>`<tr><td>${i+1}</td><td><a href="#" data-ltsym="${x.s}" style="color:inherit"><b>${x.s.replace(/USDT$/,'')}</b></a></td><td><b>${m(x.tot)}</b> <span style="display:inline-block;height:6px;width:${Math.max(2,x.tot/mx*90)}px;background:${x.l>=x.sh?'var(--long)':'var(--short)'};opacity:.6;vertical-align:middle"></span></td><td class="long">${m(x.l)}</td><td class="short">${m(x.sh)}</td><td>${x.n}</td><td>${m(x.big)}</td><td style="color:var(--mut)">${x.t?new Date(x.t).toLocaleTimeString():''}</td></tr>`).join('')+'</table>':'';
+  }catch(e){ $('ltstat').textContent=''; $('ltsum').innerHTML='<span class="short">Today\'s totals are not available: '+e.message+'.</span>'; $('ltbox').innerHTML=''; }
+}
+ltLoad(); setInterval(ltLoad,30000);
+document.addEventListener('click',e=>{ const a=e.target.closest&&e.target.closest('[data-ltsym]'); if(!a) return; e.preventDefault(); $('sym').value=a.dataset.ltsym.replace(/USDT$/,''); $('load').click(); scrollTo({top:0,behavior:'smooth'}); });
 /* ---- 1 · live liquidations (wss forceOrder) — kept 24 h per coin in localStorage ---- */
 let WS=null, LIVE_SYM='', LIVE_PRICE=0, LIVE_STEP=0;
 const LKEY=s=>'liq_live_'+s;
@@ -239,7 +270,7 @@ function liveStart(sym){
   if(LIVE_SYM===sym&&WS&&WS.readyState<2){ livePaint(); return; }
   if(WS){ try{ WS.onclose=null; WS.close(); }catch(e){} }
   LIVE_SYM=sym; livePaint();
-  const open=()=>{ WS=new WebSocket('wss://fstream.binance.com/ws/'+sym.toLowerCase()+'@forceOrder');
+  const open=()=>{ WS=new WebSocket('wss://fstream.binance.com/market/ws/'+sym.toLowerCase()+'@forceOrder');
     WS.onopen=()=>{ $('livestat').textContent='· connected'; };
     WS.onmessage=e=>{ try{ const o=JSON.parse(e.data).o; if(!o||o.s!==LIVE_SYM) return;
       /* a SELL order closes a long: the long was liquidated */

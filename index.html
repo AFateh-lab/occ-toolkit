@@ -35619,8 +35619,13 @@ function stDir(B, n, m){
         Inside one candle the stop is checked BEFORE the targets (the cautious reading). ---- */
 function signalsFor(sym, B, trend, tf){
   var out = [], d = stDir(B, CFG.stLen, CFG.stMult), A = atr(B, CFG.atrLen), now = Date.now(), ms = TFS[tf];
+  /* re-entry (2026-12-05, user's choice; NOT part of the backtest): once a trade has closed, the next finished candle on
+     which SuperTrend still points the same way and BTC's trend still agrees opens a new signal on the same side */
+  var reIdx = -1, reSide = 0;
   for (var i = 60; i < B.length - 1; i++){
-    if (d[i] === d[i-1]) continue;
+    var flip = d[i] !== d[i-1], re = !flip && reIdx >= 0 && i > reIdx && d[i] === reSide;
+    if (!flip && !re) continue;
+    if (flip) reIdx = -1;
     if (B[i].t + ms > now) continue;                 /* the flip candle must be finished */
     var side = d[i]; if (trend[B[i].t] !== side) continue; /* only with BTC's 4h 20/50 trend */
     var en = B[i+1].o, R = CFG.stopAtr * A[i], stop = en - side * R, rem = 1, pnl = 0, hit = 0, status = 'open', ev = [], closedAt = null, exit = null, j;
@@ -35634,12 +35639,14 @@ function signalsFor(sym, B, trend, tf){
       if (rem < 1e-9){ rem = 0; status = 'all targets'; exit = tps[CFG.pieces - 1]; closedAt = b.t; break; }
     }
     var last = B[Math.min(B.length, i + 1 + CFG.hold) - 1], timeUp = i + 1 + CFG.hold <= B.length && last.t + ms <= now;
-    if (rem > 0 && timeUp){ pnl += rem * side * (last.c - en) / R; status = 'time exit' + (hit ? ' after T' + hit : ''); exit = last.c; closedAt = last.t + ms; rem = 0; }
+    if (rem > 0 && timeUp){ pnl += rem * side * (last.c - en) / R; status = 'time exit' + (hit ? ' after T' + hit : ''); exit = last.c; closedAt = last.t + ms; rem = 0; j = i + CFG.hold; }
+    if (re) status = rem > 0 ? status : status + ' (re-entry)';
+    if (rem > 0){ reIdx = -1; } else { reIdx = Math.min(j, B.length - 1); reSide = side; }
     var costR = 2 * CFG.cost * en / R, px = B[B.length - 1].c, lev = Math.max(1, Math.min(CFG.maxLev, Math.floor(CFG.riskPct / (R / en * 100))));
     var openR = rem > 0 ? rem * side * (px - en) / R : 0;
     out.push({ id: (tf === '4h' ? '' : tf + '-') + sym + '-' + B[i].t, sym: sym, tf: tf, tfMs: ms, side: side, t: B[i+1].t, entry: en, stop0: en - side * R, stop: stop, R: R, tps: tps, hit: hit, rem: rem,
       status: status, open: rem > 0, r: pnl + openR - costR, banked: pnl, ev: ev, closedAt: closedAt, exit: exit, px: px, lev: lev,
-      expires: B[i+1].t + CFG.hold * ms });
+      expires: B[i+1].t + CFG.hold * ms, re: re });
   }
   return out;
 }
@@ -35668,14 +35675,37 @@ async function osLoad(){
     await Promise.all(Array.from({length:8},worker));
     const c=B.BTC.map(b=>b.c), e20=OSE.ema(c,20), e50=OSE.ema(c,50), tr={}; B.BTC.forEach((b,i)=>tr[b.t]=e20[i]>e50[i]?1:-1);
     let all=[]; list.forEach(k=>{if(B[k])all=all.concat(OSE.signalsFor(k,B[k],tr,'4h'))});
-    OS.list=all; OS.bad=bad; OS.at=Date.now();
+    OS.list=all; OS.bad=bad; OS.at=Date.now(); osAlertNew(all);
   }catch(e){OS.err=e.message||String(e)}
   OS.busy=false; if(OS.again){OS.again=false;return osLoad()} if(mode==='occsig')render();
 }
-function osStart(){ if(!OS.at||Date.now()-OS.at>15*60e3)osLoad(); }
-setInterval(()=>{if(mode==='occsig'&&!OS.busy&&Date.now()-OS.at>15*60e3)osLoad()},60e3);
+function osRf(){ let v=60; try{v=+localStorage.getItem('occ_refresh_sec')||60}catch(e){} return v>=30&&v<=600?v:60; }
+function osStart(){ if(!OS.at||Date.now()-OS.at>osRf()*1e3)osLoad(); }
+document.addEventListener('change',e=>{const t=e.target;if(t&&t.id==='osRfSel'){try{localStorage.setItem('occ_refresh_sec',t.value)}catch(x){} render()}});
+/* 🔔 signal alerts (2026-12-05): with the switch on, the chosen coins are re-read every 15 min on any tab and each NEW
+   open signal raises a desktop notification and an entry in the Alerts list. The first read after switching on only
+   records what is already open, so you are not flooded with old calls. */
+function osAlertOn(){try{return localStorage.getItem('occ_os_alert')==='1'}catch(e){return false}}
+function osSeen(){try{return JSON.parse(localStorage.getItem('occ_os_seen')||'null')}catch(e){return null}}
+function osAlertNew(all){
+  if(!osAlertOn())return; const seen=osSeen(), first=!seen, S=seen||{}, now=Date.now(), fp=p=>{const a=Math.abs(p);return p.toLocaleString('en-US',{maximumFractionDigits:a>=1000?1:a>=1?3:a>=0.01?5:8})};
+  all.filter(s=>s.open).forEach(s=>{ if(S[s.id])return; S[s.id]=now; if(first)return;
+    const msg=(s.re?'🔁 RE-ENTRY ':'')+(s.side===1?'LONG':'SHORT')+' '+s.sym+' (4h) · entry '+fp(s.entry)+' · stop '+fp(s.stop0)+' · T1 '+fp(s.tps[0])+' · T5 '+fp(s.tps[4])+' · x'+s.lev;
+    try{pushAlert(s.re?'OCC re-entry':'OCC signal',s.sym+'USDT',msg,'os:'+s.id)}catch(e){} });
+  for(const k in S) if(now-S[k]>14*864e5) delete S[k];
+  try{localStorage.setItem('occ_os_seen',JSON.stringify(S))}catch(e){}
+}
+function osAlertToggle(){
+  if(osAlertOn()){try{localStorage.setItem('occ_os_alert','0')}catch(e){} render(); return;}
+  const on=()=>{try{localStorage.setItem('occ_os_alert','1');localStorage.removeItem('occ_os_seen')}catch(e){} render(); OS.at=0; osLoad();};
+  if(typeof Notification==='undefined'){alert('This browser does not support desktop notifications.');return}
+  if(Notification.permission==='granted')on();
+  else Notification.requestPermission().then(p=>{ if(p==='granted')on(); else alert('Notifications were not allowed. Enable them from the site settings (the icon left of the address bar), then try again.'); });
+}
+setInterval(()=>{if((mode==='occsig'||osAlertOn())&&!OS.busy&&Date.now()-OS.at>=osRf()*1e3)osLoad()},5e3);
+setTimeout(()=>{if(osAlertOn()&&!OS.at)osLoad()},20e3);
 document.addEventListener('click',e=>{const t=e.target.closest&&e.target.closest('[data-os]');if(!t)return;const v=t.dataset.os;
-  if(v==='re')osLoad();else if(v==='go'){const i=document.getElementById('osPickIn');osSetPick(i?i.value:'')}else if(v==='my')osSetPick('');else{OS.side=+v;render()}});
+  if(v==='re')osLoad();else if(v==='bell')osAlertToggle();else if(v==='go'){const i=document.getElementById('osPickIn');osSetPick(i?i.value:'')}else if(v==='my')osSetPick('');else{OS.side=+v;render()}});
 document.addEventListener('change',e=>{if(e.target&&e.target.id==='osPickSel'&&e.target.value){const i=document.getElementById('osPickIn');osSetPick(e.target.value==='MY'?'':e.target.value)}});
 document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target&&e.target.id==='osPickIn')osSetPick(e.target.value)});
 function osView(){
@@ -35692,17 +35722,18 @@ function osView(){
     <td>${e(s.open?(s.hit?'running · T'+s.hit+' hit, stop at entry':'running'):s.status)}</td></tr>`};
   const head='<tr><th>Coin</th><th>Side</th><th>Posted</th><th>Entry</th><th>Stop</th><th>Targets T1–T5</th><th>Now</th><th>Result</th><th>Lev</th><th>Status</th></tr>';
   const btn=(v,l)=>`<button data-os="${v}" class="${OS.side===v?'on primary':''}">${l}</button>`;
-  const st=OS.busy?'reading 4h candles…':OS.err?'could not read: '+OS.err:OS.at?'updated '+new Date(OS.at).toLocaleTimeString()+' · re-read every 15 min':'';
+  const st=OS.busy?'reading 4h candles…':OS.err?'could not read: '+OS.err:OS.at?'updated '+new Date(OS.at).toLocaleTimeString():'';
   const pk=osPick(), POP=['BTC','ETH','SOL','XRP','BNB','DOGE','ADA','TRX','LINK','AVAX','SUI','LTC','DOT','NEAR','TON','PEPE','SHIB','APT','ARB','OP','INJ','TAO','WIF','FET','AAVE','UNI'];
   const picker=`<div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:10px 0;padding:8px;border:1px solid rgba(255,255,255,.12);border-radius:8px">
    <b>🪙 Coin:</b>
    <select id="osPickSel" style="min-width:120px"><option value="">Choose…</option><option value="MY" ${pk?'':'selected'}>★ My list</option>${POP.map(c=>`<option value="${c}" ${pk===c?'selected':''}>${c}</option>`).join('')}</select>
    <span style="opacity:.7">or type any coin(s):</span>
    <input id="osPickIn" value="${e(pk)}" placeholder="e.g. BTC or SOL ETH PEPE" style="min-width:200px">
-   <button data-os="go" class="primary">Show signals</button>${pk?'<button data-os="my">Back to ★ My list</button>':''}</div>`;
+   <button data-os="go" class="primary">Show signals</button>${pk?'<button data-os="my">Back to ★ My list</button>':''}
+   <button data-os="bell" class="${osAlertOn()?'on primary':''}" style="margin-left:auto" title="Desktop notification + Alerts entry for every new signal on these coins. Checked every 15 min while this page is open, on any tab.">${osAlertOn()?'🔔 Alerts on for these coins':'🔕 Alert me on new signals'}</button></div>`;
   return `<h2>📣 OCC Signals — open calls on ${pk?e(pk):'your ★ coins'}</h2>${picker}
   <div class="banner">The same calls as the OCC Signals page, on the 4h chart: entry on a SuperTrend 10/2 flip that agrees with BTC's 4h 20/50 EMA trend, stop 3 ATR away, five targets 0.5R apart (a fifth out at each, stop to entry after T1), closed after 10 candles. Lev = leverage at which a full stop costs about 30% of the margin. Backtested 2023–2026 on 16 majors at about +0.29R a trade — expect less live. Analysis only, not advice.</div>
-  <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:10px 0">${btn(0,'All')}${btn(1,'Longs only (spot)')}${btn(-1,'Shorts only')}<button data-os="re">Refresh now</button>
+  <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:10px 0">${btn(0,'All')}${btn(1,'Longs only (spot)')}${btn(-1,'Shorts only')}<button data-os="re">Refresh now</button><select id="osRfSel" title="How often the signals are re-read by themselves. Shared with the other OCC pages in this browser.">${[[30,'30 sec'],[60,'1 min'],[90,'1 min 30 sec'],[120,'2 min'],[300,'5 min']].map(o=>`<option value="${o[0]}" ${osRf()===o[0]?'selected':''}>auto-refresh ${o[1]}</option>`).join('')}</select>
   <span style="opacity:.7;font-size:12px">${e(st)} · ${OS.coins.length} coin${OS.coins.length===1?'':'s'} ${pk?'you picked':'from ★ My list'}${OS.bad.length?' · not on Binance spot: '+e(OS.bad.join(' ')):''}</span>
   <a href="OCC_Golden_Signals.html" target="_blank" style="margin-left:auto">Open OCC Signals ↗</a></div>
   <div style="overflow-x:auto"><table><thead>${head}</thead><tbody>${open.length?open.map(row).join(''):`<tr><td colspan="10" style="opacity:.7">${OS.at?'No open signal on these coins right now.':'…'}</td></tr>`}</tbody></table></div>
@@ -35806,7 +35837,72 @@ async function svLoad(a,force){
 }
 async function svAll(force){await svLoad(ETF.asset,force);await svLoad(ETF.asset==='BTC'?'ETH':'BTC',force)}
 setInterval(()=>{if(etfKey())svAll(false)},10*60e3);
-function etfStart(){etfLoad(false);svAll(false)}
+/* ---- 🔀 Where crypto money is going: free public data, no key, read every 30 min.
+   New cash: total stablecoin supply (DefiLlama). Per coin (40 most traded Binance USDT pairs): 7-day net taker flow = aggressive buys minus
+   aggressive sells in US$ (Binance spot daily candles), 7-day change in futures open interest (Binance USDT-M), price change. BTC dominance: CoinGecko. ---- */
+const ROT={busy:false,err:'',at:0,prog:'',d:null};
+try{const c=JSON.parse(localStorage.getItem('occ_rot_cache')||'null');if(c){ROT.d=c;ROT.at=c.at}}catch(e){}
+async function rotLoad(force){
+  if(ROT.busy||(!force&&ROT.d&&Date.now()-ROT.at<30*60e3))return;
+  ROT.busy=true;ROT.err='';ROT.prog='reading the market…';if(mode==='etf')render();
+  const J=async u=>{const r=await fetch(u);if(!r.ok)throw new Error('HTTP '+r.status);return r.json()};
+  try{
+    const STB=/^(USDC|FDUSD|TUSD|USDP|DAI|BUSD|USDE|EUR|AEUR|EURI|USD1|XUSD|BFUSD|PAXG|WBTC|WBETH|BNSOL|RLUSD|USDS|PYUSD)$/;
+    /* real crypto only: a coin must also have a Binance USDT-M perpetual (this drops tokenized stocks and dollar tokens) */
+    const fx=await J('https://fapi.binance.com/fapi/v1/exchangeInfo'),PERP={};for(const x of fx.symbols)if(x.contractType==='PERPETUAL'&&x.quoteAsset==='USDT'&&x.underlyingType==='COIN')PERP[x.symbol]=1;
+    const tk=(await J('https://api.binance.com/api/v3/ticker/24hr')).filter(t=>PERP[t.symbol]&&/USDT$/.test(t.symbol)&&!/(UP|DOWN|BULL|BEAR)USDT$/.test(t.symbol)&&!STB.test(t.symbol.slice(0,-4))&&+t.quoteVolume>0)
+      .sort((a,b)=>b.quoteVolume-a.quoteVolume).slice(0,40);
+    const out=[];let at=0,done=0;
+    const one=async t=>{const sym=t.symbol,base=sym.slice(0,-4);
+      const k=await J('https://api.binance.com/api/v3/klines?symbol='+sym+'&interval=1d&limit=8');
+      const last7=k.slice(-7);let vol=0,net=0;for(const c of last7){vol+=+c[7];net+=2*(+c[10])-(+c[7])}
+      const today=k[k.length-1],net1=2*(+today[10])-(+today[7]);
+      const p7=(+today[4])/(+k[0][4])-1;
+      let oi7=null,oiv=null;try{const o=await J('https://fapi.binance.com/futures/data/openInterestHist?symbol='+sym+'&period=1d&limit=8');
+        if(o.length>1){oiv=+o[o.length-1].sumOpenInterestValue;oi7=oiv/(+o[0].sumOpenInterestValue)-1}}catch(e){}
+      out.push({c:base,px:+today[4],p7,p1:+t.priceChangePercent/100,vol,net,net1,oi7,oiv});};
+    const w=async()=>{while(at<tk.length){const t=tk[at++];try{await one(t)}catch(e){}ROT.prog='reading '+(++done)+' / '+tk.length+' coins…';if(mode==='etf'&&done%8===0)render()}};
+    await Promise.all(Array.from({length:6},w));
+    let stab=null;try{const sc=await J('https://stablecoins.llama.fi/stablecoincharts/all');const v=x=>+(x&&x.totalCirculatingUSD&&x.totalCirculatingUSD.peggedUSD||0);
+      const L=sc.length;stab={now:v(sc[L-1]),d7:v(sc[L-1])-v(sc[L-8]),d30:v(sc[L-1])-v(sc[L-31])}}catch(e){}
+    let dom=null;try{const g=await J('https://api.coingecko.com/api/v3/global');dom={btc:g.data.market_cap_percentage.btc,eth:g.data.market_cap_percentage.eth,mc:g.data.total_market_cap.usd,mc24:g.data.market_cap_change_percentage_24h_usd}}catch(e){}
+    ROT.d={at:Date.now(),coins:out,stab,dom};ROT.at=ROT.d.at;try{localStorage.setItem('occ_rot_cache',JSON.stringify(ROT.d))}catch(e){}
+  }catch(e){ROT.err=e.message||String(e)}
+  ROT.busy=false;ROT.prog='';if(mode==='etf')render();
+}
+setInterval(()=>{rotLoad(false)},5*60e3);
+document.addEventListener('click',e=>{const t=e.target.closest&&e.target.closest('[data-rot]');if(t)rotLoad(true)});
+function rotView(){
+  const e=x=>String(x==null?'':x).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const M=x=>x==null||!isFinite(x)?'–':(x>=0?'+':'−')+'$'+(Math.abs(x)>=1e9?(Math.abs(x)/1e9).toFixed(2)+'B':(Math.abs(x)/1e6).toFixed(1)+'M');
+  const P=x=>x==null||!isFinite(x)?'–':(x>=0?'+':'')+(x*100).toFixed(1)+'%';const cls=x=>x>0?'pos':x<0?'neg':'';
+  let o=`<h2 style="margin-top:26px">🔀 Where crypto money is going — the whole market, not only ETFs</h2>
+   <div style="display:flex;gap:8px;align-items:center;margin:4px 0 10px"><button data-rot="1"${ROT.busy?' disabled':''}>Refresh now</button><span style="font-size:12px;opacity:.7">${e(ROT.busy?ROT.prog:ROT.err?'could not read: '+ROT.err:ROT.at?'updated '+new Date(ROT.at).toLocaleTimeString()+' · re-read every 30 min by itself':'')}</span></div>`;
+  const D=ROT.d;if(!D||!D.coins||!D.coins.length)return o+`<div class="banner">${ROT.busy?'Reading 40 coins… about 20 seconds.':'Nothing read yet.'}</div>`;
+  const C=D.coins.filter(x=>isFinite(x.net));
+  const card=(l,v,c,sub)=>`<div class="fcell" style="padding:10px 14px;min-width:170px"><div style="font-size:11px;opacity:.7">${l}</div><div class="${c}" style="font:700 19px var(--mono)">${v}</div>${sub?`<div style="font-size:11px;opacity:.65">${sub}</div>`:''}</div>`;
+  const st=D.stab,dm=D.dom;
+  o+=`<div style="display:flex;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+    ${st?card('💵 New cash: stablecoins, 7 days',M(st.d7),cls(st.d7),'30 days '+M(st.d30)+' · total '+M(st.now).replace('+','')):''}
+    ${dm?card('🟠 Bitcoin dominance',dm.btc.toFixed(1)+'%','','ETH '+dm.eth.toFixed(1)+'% · total market '+M(dm.mc).replace('+','')+' ('+P(dm.mc24/100)+' 24h)'):''}
+    ${card('🟢 Net buying, top 40 coins, 7 days',M(C.reduce((t,x)=>t+x.net,0)),cls(C.reduce((t,x)=>t+x.net,0)),C.filter(x=>x.net>0).length+' coins bought, '+C.filter(x=>x.net<0).length+' sold')}</div>`;
+  const verdict=x=>x.net>0&&x.p7>0&&(x.oi7==null||x.oi7>0)?['🟢 Money flowing in','buyers paying up and new positions opening']
+    :x.net>0&&x.p7<=0?['🟡 Bought on the dip','buyers stepping in while the price is down']
+    :x.net<0&&x.oi7!=null&&x.oi7>0.05?['🔴 Shorts building','sellers in control and new futures positions opening']
+    :x.net<0&&x.p7<0?['🔴 Money leaving','selling with the price falling']
+    :x.net<0?['🟠 Selling into strength','price up but more selling than buying']:['⚪ Flat',''];
+  const ins=C.slice().sort((a,b)=>b.net-a.net),outs=C.slice().sort((a,b)=>a.net-b.net);
+  const nm=L=>L.slice(0,5).map(x=>`<b>${e(x.c)}</b> ${M(x.net)}`).join(', ');
+  const stTxt=st?(st.d7>0?`New cash is arriving: stablecoin supply grew ${M(st.d7)} this week, money ready to buy. `:`Cash is leaving crypto: stablecoin supply shrank ${M(st.d7)} this week. `):'';
+  o+=`<div class="banner" style="margin-bottom:10px"><b>This week:</b> ${stTxt}Most net buying in ${nm(ins.filter(x=>x.net>0))||'no coin'}. Most net selling in ${nm(outs.filter(x=>x.net<0))||'no coin'}.</div>`;
+  const row=x=>{const V=verdict(x);return `<tr><td><b>${e(x.c)}</b></td><td class="${cls(x.net)}"><b>${M(x.net)}</b></td><td class="${cls(x.net1)}">${M(x.net1)}</td><td class="${cls(x.p7)}">${P(x.p7)}</td><td class="${cls(x.oi7)}">${P(x.oi7)}</td><td>${M(x.vol).replace('+','')}</td><td>${V[0]}</td><td style="font-size:12px;opacity:.8;white-space:normal">${V[1]}</td></tr>`};
+  const head='<tr><th>Coin</th><th>Net buy, 7d</th><th>Today</th><th>Price 7d</th><th>Futures OI 7d</th><th>Volume 7d</th><th>Doing</th><th>Meaning</th></tr>';
+  o+=`<h3 style="margin:10px 0 6px">🟢 Where money is going in</h3><div style="overflow-x:auto"><table><thead>${head}</thead><tbody>${ins.filter(x=>x.net>0).slice(0,12).map(row).join('')||'<tr><td colspan="8" style="opacity:.7">No coin had more buying than selling this week.</td></tr>'}</tbody></table></div>
+    <h3 style="margin:16px 0 6px">🔴 Where money is coming out</h3><div style="overflow-x:auto"><table><thead>${head}</thead><tbody>${outs.filter(x=>x.net<0).slice(0,12).map(row).join('')}</tbody></table></div>
+    <div style="font-size:11px;opacity:.65;margin-top:8px">How to read it: <b>Net buy</b> = aggressive buy orders minus aggressive sell orders on Binance spot in US$ (who is pushing the price), not deposits; <b>Futures OI</b> = change in open futures positions (rising with selling = shorts building); <b>stablecoins</b> = new cash in crypto overall. 40 most traded Binance USDT coins. Binance is one exchange, so treat it as a strong sample, not the whole market. A reading, not personal financial advice.</div>`;
+  return o;
+}
+function etfStart(){etfLoad(false);svAll(false);rotLoad(false)}
 document.addEventListener('click',e=>{const t=e.target.closest&&e.target.closest('[data-etf]');if(!t)return;const v=t.dataset.etf;
   if(v==='re'){etfLoad(true);svLoad(ETF.asset,true)}
   else if(v==='svsave'){const k=((document.getElementById('etf_key')||{}).value||'').trim();if(k){localStorage.setItem('occ_etf_key',k);localStorage.setItem('occ_etf_src','sosovalue');svAll(true);render()}}
@@ -35819,7 +35915,8 @@ document.addEventListener('click',e=>{const t=e.target.closest&&e.target.closest
   else if(v==='farclear'){const all=etfFarAll();delete all[ETF.asset];localStorage.setItem('occ_etf_farside',JSON.stringify(all));render()}
   else if(v==='BTC'||v==='ETH'){ETF.asset=v;localStorage.setItem('occ_etf_asset',v);render();svLoad(v,false)}});
 document.addEventListener('change',e=>{if(e.target&&e.target.id==='etf_min'){localStorage.setItem('occ_etf_min',String(Math.max(0,+e.target.value||0)));render()}});
-function etfView(){
+function etfView(){return etfView0()+rotView()}
+function etfView0(){
   const e=x=>String(x==null?'':x).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   const M=x=>x==null||!isFinite(x)?'–':(x>=0?'+':'−')+'$'+(Math.abs(x)>=1e9?(Math.abs(x)/1e9).toFixed(2)+'B':(Math.abs(x)/1e6).toFixed(1)+'M');
   const A=x=>x==null||!isFinite(x)?'–':'$'+(x>=1e9?(x/1e9).toFixed(2)+'B':(x/1e6).toFixed(0)+'M');

@@ -72,7 +72,6 @@
         <div class="big"><span id="outLogo"></span><span id="out">—</span></div>
         <div style="color:var(--mute)" id="outUsd"></div>
         <div class="warn" id="warn"></div>
-        <div id="cvMain" style="margin-top:10px"></div>
       </div>
     </section>
 
@@ -88,10 +87,14 @@
       <div class="row"><span>Trades needed</span><span id="legs">—</span></div>
 
       <div style="margin-top:14px" class="tabs" id="tf">
+        <button data-i="15m" data-n="96">1D</button>
+        <button data-i="30m" data-n="144">3D</button>
         <button data-i="1h" data-n="168">7D</button>
         <button data-i="4h" data-n="180" class="on">30D</button>
         <button data-i="1d" data-n="90">90D</button>
+        <button data-i="12h" data-n="360">180D</button>
         <button data-i="1d" data-n="365">1Y</button>
+        <button data-i="1w" data-n="156">3Y</button>
       </div>
       <canvas id="chart"></canvas>
       <div class="stats">
@@ -106,7 +109,7 @@
     <div class="hdr">🔁 Swap of the day <span style="font-size:12px;color:var(--mute);font-weight:400" id="sodAt"></span></div>
     <div id="sod" style="color:var(--mute)">Reading the majors…</div>
   </section>
-  <p class="note">Chart shows how many <b>To</b> coins one <b>From</b> coin buys — rising means the From coin is gaining. Prices from Binance public API, refresh every 10s. Not financial advice. The Convert buttons only open Binance's Convert page; nothing is traded until you confirm it there.</p>
+  <p class="note">Chart shows how many <b>To</b> coins one <b>From</b> coin buys — rising means the From coin is gaining. Prices from Binance public API, refresh every 10s. Not financial advice. You place every trade yourself.</p>
 </main>
 
 <script>
@@ -186,7 +189,6 @@ function pick(){
   const path = [f, ...route.map(l => l.b)];
   $('route').innerHTML = path.map(c => `${logo(c,20)}${c}`).join(' <span style="color:var(--mute)">→</span> ');
   $('legs').textContent = route.map(l => `${l.side} ${l.s}`).join(', ');
-  $('cvMain').innerHTML = cvLink(f,t).replace('Convert on Binance','Convert '+f+' → '+t+' on Binance');
   quotes = {}; refresh(); loadChart();
 }
 
@@ -315,25 +317,21 @@ $('tf').onclick = e => { const b=e.target.closest('button'); if(!b) return;
   [...$('tf').children].forEach(x=>x.classList.toggle('on',x===b)); tf={i:b.dataset.i,n:+b.dataset.n}; loadChart(); };
 addEventListener('resize', loadChart);
 setInterval(refresh, 10000);
-/* opens Binance's own Convert page with both coins filled in: you check the quote and confirm there yourself */
-const cvUrl = (a,b) => `https://www.binance.com/en/convert/${encodeURIComponent(a)}/${encodeURIComponent(b)}`;
-const cvLink = (a,b) => `<a href="${cvUrl(a,b)}" target="_blank" rel="noopener" style="text-decoration:none"><button style="background:#f0b90b;color:#111;font-weight:700;border-color:#f0b90b">Convert on Binance ↗</button></a>`;
 /* ---------- swap of the day: rank the majors (and USDT as cash) by strength today ---------- */
 const SOD = ['BTC','ETH','BNB','SOL','XRP','ADA','DOGE','AVAX','LINK','LTC','TRX','DOT','SUI','TON'];
 async function swapOfDay(){
   try{
-    /* universe: the 500 most traded coins against USDT today (no stablecoins, no leveraged tokens) */
+    /* universe: the top 100 most traded coins against USDT today (no stablecoins, no leveraged tokens) */
     const STABLE = new Set(['USDC','FDUSD','TUSD','DAI','USDP','BUSD','EUR','EURI','AEUR','USDE','PYUSD','XUSD','BFUSD','USD1','RLUSD','PAXG','XAUT']);
     if (!window.NONCRYPTO) { window.NONCRYPTO = new Set();   /* tokenized stocks/ETFs (Binance tag "bStocks") are not coins: leave them out */
       try { const p = await getJ('https://www.binance.com/bapi/asset/v2/public/asset-service/product/get-products?includeEtf=false');
         for (const x of p.data || []) if ((x.tags||[]).includes('bStocks')) NONCRYPTO.add(x.b); } catch(e) { window.NONCRYPTO = null; } }
     const all = await getJ(`${API}/ticker/24hr`);
     const uni = all.filter(x => x.symbol.endsWith('USDT') && sym[x.symbol]).map(x => ({c:x.symbol.slice(0,-4), d:+x.priceChangePercent, v:+x.quoteVolume}))
-      .filter(x => !STABLE.has(x.c) && !(window.NONCRYPTO && NONCRYPTO.has(x.c)) && !/(UP|DOWN|BULL|BEAR)$/.test(x.c) && x.v > 0).sort((a,b)=>b.v-a.v).slice(0,500);
+      .filter(x => !STABLE.has(x.c) && !(window.NONCRYPTO && NONCRYPTO.has(x.c)) && !/(UP|DOWN|BULL|BEAR)$/.test(x.c) && x.v > 0).sort((a,b)=>b.v-a.v).slice(0,100);
     const d24 = Object.fromEntries(uni.map(x => [x.c, x.d]));
-    /* the full score needs daily candles: read them for the 25 best and 25 worst today, the majors and your From coin */
-    const byDay = uni.slice().sort((a,b)=>b.d-a.d);
-    const list = [...new Set([...byDay.slice(0,25), ...byDay.slice(-25)].map(x=>x.c).concat(SOD.filter(c=>d24[c]!=null), d24[from]!=null?[from]:[]))];
+    /* the swap is chosen only among these top 100: every one of them gets daily candles and a full score */
+    const list = [...new Set(uni.map(x=>x.c))];
     $('sodAt').textContent = `· top ${uni.length} coins by volume · reading ${list.length}…`;
     const ks = await Promise.all(list.map(c => getJ(`${API}/klines?symbol=${c}USDT&interval=1d&limit=21`).catch(()=>null)));
     const rows = list.map((c,i) => {
@@ -348,18 +346,20 @@ async function swapOfDay(){
     const best = rows[0], coins = rows.filter(r=>!r.cash), worst = coins[coins.length-1];
     const held = from && from !== best.c && rows.find(r=>r.c===from);
     const pc = v => `<span class="${v>=0?'up':'down'}">${v>=0?'+':''}${v.toFixed(2)}%</span>`;
-    const go = (a,b) => `<span style="display:inline-flex;gap:8px;margin-left:8px"><button class="sodgo" data-f="${a}" data-t="${b}">Load ${a} → ${b}</button>${cvLink(a,b)}</span>`;
+    const go = (a,b) => `<span style="display:inline-flex;gap:8px;margin-left:8px"><button class="sodgo" data-f="${a}" data-t="${b}" style="width:auto">Load ${a} → ${b}</button></span>`;
     let pick = best.cash
       ? `<div class="big" style="font-size:20px">${logo(worst.c,22)} ${worst.c} → ${logo('USDT',22)} USDT</div><div>Every major is weaker than holding cash today, so the strongest "coin" is <b>USDT</b>. The weakest is <b>${worst.c}</b> (${pc(worst.d24)} today, ${pc(worst.c7)} this week).${go(worst.c,'USDT')}</div>`
       : `<div class="big" style="font-size:20px">${logo(worst.c,22)} ${worst.c} → ${logo(best.c,22)} ${best.c}</div><div><b>${best.c}</b> is the strongest today (${pc(best.d24)}, week ${pc(best.c7)}${best.trend>0?', above its 20-day average':''}); <b>${worst.c}</b> is the weakest (${pc(worst.d24)}, week ${pc(worst.c7)}).${go(worst.c,best.c)}</div>`;
     if (best.cash && coins.length > 1) pick += `<div style="margin-top:6px">To stay in coins: <b>${worst.c} → ${coins[0].c}</b>, the strongest coin (${pc(coins[0].d24)} today, week ${pc(coins[0].c7)}).${go(worst.c,coins[0].c)}</div>`;
     if (held && held.c !== worst.c) pick += `<div style="margin-top:6px">For your <b>${from}</b> (rank ${rows.indexOf(held)+1} of ${rows.length}): the stronger side today is <b>${best.c}</b>.${go(from,best.c)}</div>`;
-    $('sod').innerHTML = pick + `<table style="width:100%;margin-top:10px;font-size:13px;border-collapse:collapse"><tr style="color:var(--mute);text-align:left"><th>#</th><th>Coin</th><th>vs USDT today</th><th>7 days</th><th>20-day trend</th><th>Strength</th></tr>`
-      + rows.map((r,i)=>(i<12||i>=rows.length-5||r.c===from)?`<tr style="border-top:1px solid #222733${r.cash?';opacity:.8':''}"><td>${i+1}</td><td>${logo(r.c,16)} ${r.c}${r.cash?' (cash)':''}</td><td>${r.cash?'–':pc(r.d24)}</td><td>${r.cash?'–':pc(r.c7)}</td><td>${r.cash?'–':r.trend>0?'<span class="up">▲ above</span>':'<span class="down">▼ below</span>'}</td><td><b>${r.score>=0?'+':''}${r.score.toFixed(1)}</b></td></tr>`:(i===12?`<tr><td colspan="6" style="color:var(--mute);text-align:center">⋯ ${rows.length-17} more ⋯</td></tr>`:'')).join('')
-      + `</table><div class="note" style="margin-top:8px">Stablecoins, leveraged tokens and tokenized stocks (bStocks) are left out. Strength = today's change + one third of the 7-day change + 2 if above (−2 if below) its 20-day average. USDT scores 0. A momentum ranking of what is strong today, not a forecast or advice; fees apply to every swap.</div>`;
+    $('sod').innerHTML = pick + `<div style="margin-top:10px;color:var(--mute);font-size:12px">Pick any coin below as your <b>From</b> or <b>To</b> coin — currently ${from} → ${to}.</div><div style="max-height:420px;overflow:auto;margin-top:6px"><table style="width:100%;font-size:13px;border-collapse:collapse"><tr style="color:var(--mute);text-align:left;position:sticky;top:0;background:var(--card)"><th>#</th><th>Coin</th><th>vs USDT today</th><th>7 days</th><th>20-day trend</th><th>Strength</th><th>Choose</th></tr>`
+      + rows.map((r,i)=>`<tr style="border-top:1px solid #222733${r.cash?';opacity:.8':''}${r.c===from||r.c===to?';background:rgba(247,147,26,.08)':''}"><td>${i+1}</td><td>${logo(r.c,16)} ${r.c}${r.cash?' (cash)':''}</td><td>${r.cash?'–':pc(r.d24)}</td><td>${r.cash?'–':pc(r.c7)}</td><td>${r.cash?'–':r.trend>0?'<span class="up">▲ above</span>':'<span class="down">▼ below</span>'}</td><td><b>${r.score>=0?'+':''}${r.score.toFixed(1)}</b></td><td style="white-space:nowrap"><button class="sodpick" data-w="from" data-c="${r.c}" style="width:auto;padding:3px 9px;font-size:12px${r.c===from?';border-color:var(--acc);color:var(--acc)':''}">From</button> <button class="sodpick" data-w="to" data-c="${r.c}" style="width:auto;padding:3px 9px;font-size:12px${r.c===to?';border-color:var(--acc);color:var(--acc)':''}">To</button></td></tr>`).join('')
+      + `</table></div><div class="note" style="margin-top:8px">Stablecoins, leveraged tokens and tokenized stocks (bStocks) are left out. Strength = today's change + one third of the 7-day change + 2 if above (−2 if below) its 20-day average. USDT scores 0. A momentum ranking of what is strong today, not a forecast or advice; fees apply to every swap.</div>`;
     $('sodAt').textContent = `· from the top ${uni.length} coins by volume · ${new Date().toLocaleTimeString()}`;
   }catch(e){ $('sod').textContent = 'Could not rank the majors: ' + e.message; }
 }
+document.addEventListener('click', e => { const p = e.target.closest('.sodpick'); if (!p) return;
+  $(p.dataset.w).value = p.dataset.c; pick(); swapOfDay(); scrollTo({top:0,behavior:'smooth'}); });
 document.addEventListener('click', e => { const b = e.target.closest('.sodgo'); if (!b) return;
   $('from').value = b.dataset.f; $('to').value = b.dataset.t; pick(); scrollTo({top:0,behavior:'smooth'}); });
 setInterval(swapOfDay, 5*60e3);

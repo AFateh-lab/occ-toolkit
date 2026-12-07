@@ -771,7 +771,8 @@ function mPct(s){ return s.r * (s.R / s.entry * 100) * s.lev; }
     var tps = s.tps.map(function(t, i){ return '<span class="' + (i < s.hit ? 'pos' : 'dim') + '">' + (i < s.hit ? '✓' : '') + fp(t) + '</span>'; }).join(' · ');
     var st = s.open ? (s.hit ? 'running · T' + s.hit + ' hit, stop at entry' : 'running') : s.status;
     /* direction check (2026-12-06): a running trade a third of the way to its stop or worse gets HOLD / WAIT / CLOSE, with what was measured */
-    var hc = healthOf(s), chk = hc ? '<div style="white-space:normal;min-width:230px;margin-top:4px;font-size:12px;line-height:1.4;border-left:3px solid ' + hc.c + ';padding-left:6px"><b style="color:' + hc.c + '">CHECK: ' + hc.v + '</b> — ' + esc(hc.dir) + '. <span class="dim">' + esc(hc.why) + '</span></div>' : '';
+    var hc = healthOf(s); if (hc) hc.c = { HOLD: 'var(--long)', WAIT: '#e0a232', CLOSE: 'var(--short)' }[hc.v] || hc.c;      /* the kit's own colours: the engine's --up / --dn / --gold are not defined here */
+    var chk = hc ? '<div style="white-space:normal;min-width:230px;margin-top:4px;font-size:12px;line-height:1.4;border-left:3px solid ' + hc.c + ';padding-left:6px"><b style="color:' + hc.c + '">CHECK: ' + hc.v + '</b> — ' + esc(hc.dir) + '. <span class="dim">' + esc(hc.why) + '</span></div>' : '';
     return '<tr><td><b>' + esc(s.sym) + '</b></td>' +
       '<td><span class="pill" style="color:' + (up ? 'var(--long)' : 'var(--short)') + ';border-color:' + (up ? 'var(--long)' : 'var(--short)') + '">' + (up ? 'LONG' : 'SHORT') + '</span></td>' +
       '<td class="mono">' + ago(s.t) + '</td><td class="mono">' + fp(s.entry) + '</td><td class="mono neg">' + fp(s.stop0) + '</td>' +

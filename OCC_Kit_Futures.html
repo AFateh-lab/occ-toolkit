@@ -1158,4 +1158,58 @@ function etfView0(){
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',start); else start();
 })();
 
+</script>
+<script>
+/* ===== 💥 Live liquidations panel for the kits =====
+   Listens to Binance's all-coin forced-liquidation stream (!forceOrder@arr) in this page, so it updates on every liquidation for
+   every visitor. Shares today's running totals with Liquidation_Tool.html (same browser and address), and adds the OCC server's
+   record since midnight (GET /liq-today) when it is reachable. */
+(function(){
+  const $q=id=>document.getElementById(id);
+  const S={scope:localStorage.getItem('kit_liq_scope_'+KIT.key)||'kit',top:null,topAt:0,srv:null,st:'connecting…',t:0};
+  const day=()=>new Date().toDateString();
+  const load=()=>{try{const o=JSON.parse(localStorage.getItem('liq_all_today')||'null');if(o&&o.day===day())return o}catch(e){}return {day:day(),since:Date.now(),coins:{},feed:[]}};
+  let D=load();
+  const save=()=>{try{const o=load();/* another open page may have written too: keep the larger count per coin */
+    for(const [k,c] of Object.entries(o.coins))if(!D.coins[k]||(c.l+c.s)>(D.coins[k].l+D.coins[k].s))D.coins[k]=c;
+    localStorage.setItem('liq_all_today',JSON.stringify(D))}catch(e){}};
+  const m=v=>'$'+(v>=1e9?(v/1e9).toFixed(2)+'B':v>=1e6?(v/1e6).toFixed(2)+'M':v>=1e3?(v/1e3).toFixed(1)+'K':v.toFixed(0));
+  async function top(){if(S.top&&Date.now()-S.topAt<10*60e3)return;try{const a=await (await fetch('https://fapi.binance.com/fapi/v1/ticker/24hr')).json();
+    S.top=a.filter(x=>/USDT$/.test(x.symbol)).sort((x,y)=>y.quoteVolume-x.quoteVolume).map(x=>x.symbol);S.topAt=Date.now()}catch(e){}}
+  function inSet(){if(S.scope==='all')return null;if(S.scope==='kit')return new Set(kitCoins().list.map(c=>baseOf(c)+'USDT'));return new Set((S.top||[]).slice(0,+S.scope))}
+  function box(){let d=$q('occliq');if(!d){d=document.createElement('div');d.id='occliq';const b=$q('boards');b.parentNode.insertBefore(d,b)}return d}
+  function paint(){
+    const IN=inSet(),ok=s=>!IN||IN.has(s),all={},SV=S.srv&&S.srv.coins||{};
+    for(const [k,c] of Object.entries(SV))all[k]={l:c.l||0,s:c.s||0,n:c.n||0,big:c.big||0,t:c.t||0};
+    for(const [k,c] of Object.entries(D.coins)){const a=all[k];if(!a||(c.l+c.s)>(a.l+a.s))all[k]={...c}}
+    const rows=Object.entries(all).filter(([s])=>ok(s)).map(([k,c])=>({...c,sym:k,tot:c.l+c.s})).sort((a,b)=>b.tot-a.tot);
+    const L=rows.reduce((a,x)=>a+x.l,0),Sh=rows.reduce((a,x)=>a+x.s,0),mx=rows.length?rows[0].tot:1;
+    const since=S.srv&&S.srv.since?Math.min(S.srv.since,D.since):D.since;
+    const F=D.feed.filter(x=>ok(x.s)).slice(-40).reverse();
+    const btn=(v,l)=>`<button class="sm${S.scope===v?' on':''}" data-kliq="${v}">${l}</button>`;
+    box().innerHTML=`<div class="card"><h3>💥 Live liquidations <span class="dim mono" style="font-weight:400;font-size:11px">· ${esc(S.st)}${S.srv?' · + OCC server since midnight':''}</span></h3>
+      <div class="filters">${btn('kit','This kit\'s coins')}${btn('25','Top 25')}${btn('50','Top 50')}${btn('100','Top 100')}${btn('200','Top 200')}${btn('all','All')}
+      <a href="Liquidation_Tool.html" target="_blank" rel="noopener" style="margin-left:auto;color:var(--accent);font-size:12px;align-self:center">Full liquidation tool ↗</a></div>
+      <div class="sub">${rows.length?`Since ${new Date(since).toLocaleTimeString()}: <b>${m(L+Sh)}</b> liquidated on ${rows.length} coins · <span class="pos">longs ${m(L)}</span> · <span class="neg">shorts ${m(Sh)}</span> · ${L>Sh*1.5?'<b class="pos">longs are being flushed</b>':Sh>L*1.5?'<b class="neg">shorts are being squeezed</b>':'both sides hit'}`:'Nothing recorded yet for these coins today. Liquidations appear here the moment they happen.'}</div>
+      <div style="display:flex;gap:16px;flex-wrap:wrap">
+      <div class="wrap" style="flex:2;min-width:320px;max-height:300px;overflow:auto"><table><thead><tr><th>Coin</th><th>Total today</th><th>Longs liq.</th><th>Shorts liq.</th><th>Count</th><th>Biggest</th><th>Last</th></tr></thead><tbody>${rows.slice(0,40).map(x=>
+        `<tr><td><b>${esc(x.sym.replace(/USDT$/,''))}</b></td><td><b>${m(x.tot)}</b> <span style="display:inline-block;height:6px;width:${Math.max(2,x.tot/mx*70)}px;background:${x.l>=x.s?'var(--long)':'var(--short)'};opacity:.6;vertical-align:middle"></span></td><td class="pos">${m(x.l)}</td><td class="neg">${m(x.s)}</td><td>${x.n}</td><td>${m(x.big)}</td><td class="dim">${x.t?new Date(x.t).toLocaleTimeString():''}</td></tr>`).join('')}</tbody></table></div>
+      <div style="flex:1;min-width:240px;max-height:300px;overflow:auto;font:12px var(--mono)"><div class="dim" style="margin-bottom:4px">Live feed</div>${F.length?F.map(x=>
+        `<div class="vrow"><span class="dim">${new Date(x.t).toLocaleTimeString()}</span><b>${esc(x.s.replace(/USDT$/,''))}</b><span class="${x.side==='LONG'?'pos':'neg'}">${x.side}</span><span>${m(x.v)}</span></div>`).join(''):'<div class="dim">Waiting for the next liquidation…</div>'}</div></div>
+      <div class="sub" style="margin-top:8px">LONG = a long position was force-closed (price fell through it); SHORT = a short was squeezed. Binance sends at most one liquidation per coin per second, so read totals as minimums.</div></div>`;
+  }
+  function ws(){let w;try{w=new WebSocket('wss://fstream.binance.com/market/ws/!forceOrder@arr')}catch(e){S.st='cannot connect';return}
+    w.onopen=()=>{S.st='● live';paint()};
+    w.onmessage=e=>{try{const o=JSON.parse(e.data).o;if(!o)return;if(D.day!==day())D={day:day(),since:Date.now(),coins:{},feed:[]};
+      const side=o.S==='SELL'?'LONG':'SHORT',p=+(o.ap||o.p),v=p*+(o.z||o.q),t=+o.T||Date.now(),c=D.coins[o.s]=D.coins[o.s]||{l:0,s:0,n:0,big:0,t:0};
+      if(side==='LONG')c.l+=v;else c.s+=v;c.n++;c.big=Math.max(c.big,v);c.t=t;D.feed.push({s:o.s,side,p,v,t});if(D.feed.length>300)D.feed=D.feed.slice(-300);
+      save();if(!S.t)S.t=setTimeout(()=>{S.t=0;paint()},300)}catch(err){}};
+    w.onclose=()=>{S.st='reconnecting…';paint();setTimeout(ws,3000)}}
+  async function srv(){try{if(location.protocol==='file:')return;const r=await fetch('/liq-today',{cache:'no-store'});S.srv=r.ok?await r.json():null}catch(e){S.srv=null}paint()}
+  document.addEventListener('click',async e=>{const b=e.target.closest&&e.target.closest('[data-kliq]');if(!b)return;S.scope=b.dataset.kliq;
+    localStorage.setItem('kit_liq_scope_'+KIT.key,S.scope);if(/^\d+$/.test(S.scope))await top();paint()});
+  function start(){paint();top().then(paint);ws();srv();setInterval(srv,15e3);setInterval(()=>{top();paint()},60e3)}
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
+})();
+
 </script></body></html>

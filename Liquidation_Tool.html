@@ -262,6 +262,7 @@ function lqStart(){
   LQ.ws.onmessage=e=>{ try{ const o=JSON.parse(e.data).o; if(!o) return;
     if(LQD.day!==lqDay()) LQD={day:lqDay(),since:Date.now(),coins:{},feed:[]};
     const side=o.S==='SELL'?'LONG':'SHORT', p=+(o.ap||o.p), q=+(o.z||o.q), v=p*q, t=+o.T||Date.now();
+    if(LQD.feed.some(y=>y.s===o.s&&y.t===t&&y.p===p)) return;
     const c=LQD.coins[o.s]=LQD.coins[o.s]||{l:0,s:0,n:0,big:0,t:0};
     if(side==='LONG') c.l+=v; else c.s+=v; c.n++; c.big=Math.max(c.big,v); c.t=t;
     LQD.feed.push({s:o.s,side,p,v,t}); if(LQD.feed.length>300) LQD.feed=LQD.feed.slice(-300);
@@ -331,7 +332,9 @@ function liveStart(sym){
     WS.onopen=()=>{ $('livestat').textContent='· connected'; };
     WS.onmessage=e=>{ try{ const o=JSON.parse(e.data).o; if(!o||o.s!==LIVE_SYM) return;
       /* a SELL order closes a long: the long was liquidated */
-      const a=liveLoad(sym); a.push({t:+o.T||Date.now(),side:o.S==='SELL'?'LONG':'SHORT',p:+(o.ap||o.p),q:+(o.z||o.q)}); liveSave(sym,a); livePaint(); }catch(err){} };
+      const a=liveLoad(sym), x={t:+o.T||Date.now(),side:o.S==='SELL'?'LONG':'SHORT',p:+(o.ap||o.p),q:+(o.z||o.q)};
+      if(a.some(y=>y.t===x.t&&y.p===x.p&&y.q===x.q)) return;   /* already stored by another open tab or socket */
+      a.push(x); liveSave(sym,a); livePaint(); }catch(err){} };
     WS.onclose=()=>{ $('livestat').textContent='· reconnecting…'; if(LIVE_SYM===sym) setTimeout(()=>{ if(LIVE_SYM===sym) open(); },5000); };
     WS.onerror=()=>{ $('livestat').textContent='· connection error, retrying'; }; };
   open();
@@ -483,6 +486,17 @@ function dirPaint(){
 $('sym').addEventListener('keydown',e=>{if(e.key==='Enter')$('load').click()});
 { const q=new URLSearchParams(location.search).get('sym'); if(q) $('sym').value=q.toUpperCase().replace(/USDT$/,''); }
 $('load').click();
+</script>
+<div id="qsym" style="position:fixed;right:16px;bottom:16px;z-index:50;display:flex;gap:6px;align-items:center;background:#151c29;border:1px solid #2b3445;border-radius:12px;padding:8px 10px;box-shadow:0 10px 30px -10px #000">
+  <span style="font-size:12px;color:var(--mut)">Coin</span><input id="qsymin" list="coinlist" placeholder="BTC" style="width:90px">
+  <button id="qsymgo" style="font-weight:700">Load</button><button id="qsymtop" title="back to the top">↑</button></div>
+<script>
+/* quick coin switcher: always on screen, so a new coin can be loaded from anywhere on the page */
+(function(){const i=document.getElementById('qsymin'),s=document.getElementById('sym');
+  const go=()=>{const v=(i.value||'').trim().toUpperCase().replace(/USDT$/,'');if(!v)return;s.value=v;document.getElementById('load').click();scrollTo({top:0,behavior:'smooth'})};
+  i.value=s.value;s.addEventListener('input',()=>{i.value=s.value});
+  document.getElementById('qsymgo').onclick=go;i.addEventListener('keydown',e=>{if(e.key==='Enter')go()});
+  document.getElementById('qsymtop').onclick=()=>scrollTo({top:0,behavior:'smooth'});})();
 </script>
 </body>
 </html>

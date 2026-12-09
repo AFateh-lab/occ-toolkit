@@ -36,6 +36,8 @@
   .oi{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}.oi div{background:#0d1117;border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:12px}.oi b{display:block;font-size:16px}
   .hit{color:#ffa657;font-weight:700}
   .sup{color:#58a6ff}.res{color:#d2a8ff}.conf{color:var(--acc);font-weight:700}
+#lqscope button{font-size:12px;padding:4px 10px;cursor:pointer}#lqscope button.on{background:#f59e0b;color:#111;border-color:#f59e0b;font-weight:700}
+#lqfeed>div{display:flex;gap:10px}
 </style>
 </head>
 <body>
@@ -60,7 +62,11 @@
     <div id="crowdbox"></div>
     <div id="wallbox"></div>
     <div id="srbox"></div>
-    <h2 style="margin-top:16px">Today's liquidations — every coin <span id="ltstat" style="font-size:11px;color:var(--mut);font-weight:400"></span></h2>
+    <h2 style="margin-top:16px">Today's liquidations — live <span id="ltstat" style="font-size:11px;color:var(--mut);font-weight:400"></span></h2>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:4px 0 8px" id="lqscope"><span style="font-size:12px;color:var(--mut)">Coins:</span>
+      <button data-scope="mine">★ My coins</button><button data-scope="25">Top 25</button><button data-scope="50">Top 50</button><button data-scope="100">Top 100</button><button data-scope="200">Top 200</button><button data-scope="all">All</button>
+      <span id="lqlive" style="font-size:11px;color:var(--mut);margin-left:6px"></span></div>
+    <div id="lqfeed" class="feed" style="max-height:220px;overflow:auto;margin-bottom:8px"></div>
     <div id="ltsum" class="note" style="margin-top:0"></div>
     <div id="ltbox" style="max-height:420px;overflow:auto"></div>
     <div class="note">Today's liquidations: the OCC server on this Mac records Binance's live forced-liquidation stream for all USDT-M futures and adds it up per coin since midnight (this Mac's time). Binance publishes no past liquidations, so the count starts when the server started today and stops while the server is off. Binance sends at most one liquidation per coin each second, so in a fast cascade the real total is higher: read these as minimums. Click a coin to load it above.</div>
@@ -231,21 +237,72 @@ $('load').onclick=async()=>{
   }catch(err){$('mkt').innerHTML=`<div class="short">Error: ${err.message}. Check the coin name (e.g. XRP, ETH, SOL) or your connection.</div>`}
 };
 /* ---- today's liquidations for every coin, from the OCC server's recorder (GET /liq-today), re-read every 30 s ---- */
-async function ltLoad(){
-  const m=v=>'$'+(v>=1e9?(v/1e9).toFixed(2)+'B':v>=1e6?(v/1e6).toFixed(2)+'M':v>=1e3?(v/1e3).toFixed(1)+'K':v.toFixed(0));
-  try{
-    if(location.protocol==='file:') throw new Error('open this page from http://localhost:8080/Liquidation_Tool.html so it can reach the OCC server');
-    const r=await fetch('/liq-today',{cache:'no-store'}); if(!r.ok) throw new Error('the OCC server needs a restart to record liquidations (HTTP '+r.status+')');
-    const j=await r.json(), rows=Object.entries(j.coins||{}).map(([s,c])=>({s,l:c.l||0,sh:c.s||0,n:c.n||0,big:c.big||0,t:c.t||0,tot:(c.l||0)+(c.s||0)})).sort((a,b)=>b.tot-a.tot);
-    const L=rows.reduce((a,x)=>a+x.l,0), S=rows.reduce((a,x)=>a+x.sh,0), mx=rows.length?rows[0].tot:1;
-    $('ltstat').textContent='· '+j.status+(j.last?' · last one '+new Date(j.last).toLocaleTimeString():'');
-    $('ltsum').innerHTML=rows.length?`Since ${new Date(j.since).toLocaleTimeString()} today: <b>${m(L+S)}</b> liquidated on ${rows.length} coins · <span class="long">longs ${m(L)}</span> · <span class="short">shorts ${m(S)}</span>`
-      :'Nothing recorded yet today. The recorder has just started: liquidations appear here as they happen.';
-    $('ltbox').innerHTML=rows.length?`<table><tr><th>#</th><th>Coin</th><th>Total today</th><th>Longs liquidated</th><th>Shorts liquidated</th><th>Count</th><th>Biggest one</th><th>Last</th></tr>`+
-      rows.map((x,i)=>`<tr><td>${i+1}</td><td><a href="#" data-ltsym="${x.s}" style="color:inherit"><b>${x.s.replace(/USDT$/,'')}</b></a></td><td><b>${m(x.tot)}</b> <span style="display:inline-block;height:6px;width:${Math.max(2,x.tot/mx*90)}px;background:${x.l>=x.sh?'var(--long)':'var(--short)'};opacity:.6;vertical-align:middle"></span></td><td class="long">${m(x.l)}</td><td class="short">${m(x.sh)}</td><td>${x.n}</td><td>${m(x.big)}</td><td style="color:var(--mut)">${x.t?new Date(x.t).toLocaleTimeString():''}</td></tr>`).join('')+'</table>':'';
-  }catch(e){ $('ltstat').textContent=''; $('ltsum').innerHTML='<span class="short">Today\'s totals are not available: '+e.message+'.</span>'; $('ltbox').innerHTML=''; }
+/* ---- today's liquidations, LIVE for every visitor: this page listens to Binance's all-coin forced-liquidation stream
+        (!forceOrder@arr) itself and updates on every event; the OCC server's recorder (GET /liq-today, this Mac only) is
+        merged in when it is reachable, because it has been listening since midnight even while this page was closed. ---- */
+const LQ={srv:null,srvErr:'',scope:localStorage.getItem('liq_scope')||'100',top:null,topAt:0,ws:null,st:'connecting…',paintT:0};
+const lqDay=()=>new Date().toDateString();
+function lqLocal(){ try{ const o=JSON.parse(localStorage.getItem('liq_all_today')||'null'); if(o&&o.day===lqDay()) return o; }catch(e){} return {day:lqDay(),since:Date.now(),coins:{},feed:[]}; }
+let LQD=lqLocal();
+const lqSave=()=>{ try{ localStorage.setItem('liq_all_today',JSON.stringify(LQD)); }catch(e){} };
+function lqMine(){ const out=new Set();
+  try{ for(let i=0;i<localStorage.length;i++){ const k=localStorage.key(i);
+    if(k&&k.indexOf('occ_v4_picks')===0){ const p=JSON.parse(localStorage.getItem(k)||'{}')||{}; [].concat(p.basket||[],p.radar||[]).forEach(x=>out.add(String(x).toUpperCase().replace(/USDT$/,'').replace(/[^A-Z0-9]/g,''))); }
+    if(k&&k.indexOf('occ_kits_coins')===0){ (JSON.parse(localStorage.getItem(k)||'[]')||[]).forEach(x=>out.add(String(x).toUpperCase())); } } }catch(e){}
+  if(!out.size) ['BTC','ETH','BNB','SOL','XRP','DOGE','ADA','LINK','AVAX','LTC'].forEach(x=>out.add(x));
+  return [...out].filter(Boolean).map(x=>x+'USDT'); }
+async function lqTop(){ if(LQ.top&&Date.now()-LQ.topAt<10*60e3) return LQ.top;
+  try{ const r=await fetch('https://fapi.binance.com/fapi/v1/ticker/24hr'); const a=await r.json();
+    LQ.top=a.filter(x=>/USDT$/.test(x.symbol)).sort((x,y)=>y.quoteVolume-x.quoteVolume).map(x=>x.symbol); LQ.topAt=Date.now(); }catch(e){}
+  return LQ.top||[]; }
+function lqIn(){ const sc=LQ.scope; if(sc==='all') return null; if(sc==='mine') return new Set(lqMine()); return new Set((LQ.top||[]).slice(0,+sc)); }
+function lqStart(){
+  try{ LQ.ws=new WebSocket('wss://fstream.binance.com/market/ws/!forceOrder@arr'); }catch(e){ LQ.st='cannot connect'; return; }
+  LQ.ws.onopen=()=>{ LQ.st='● live'; lqPaint(); };
+  LQ.ws.onmessage=e=>{ try{ const o=JSON.parse(e.data).o; if(!o) return;
+    if(LQD.day!==lqDay()) LQD={day:lqDay(),since:Date.now(),coins:{},feed:[]};
+    const side=o.S==='SELL'?'LONG':'SHORT', p=+(o.ap||o.p), q=+(o.z||o.q), v=p*q, t=+o.T||Date.now();
+    const c=LQD.coins[o.s]=LQD.coins[o.s]||{l:0,s:0,n:0,big:0,t:0};
+    if(side==='LONG') c.l+=v; else c.s+=v; c.n++; c.big=Math.max(c.big,v); c.t=t;
+    LQD.feed.push({s:o.s,side,p,v,t}); if(LQD.feed.length>300) LQD.feed=LQD.feed.slice(-300);
+    lqSave(); if(!LQ.paintT) LQ.paintT=setTimeout(()=>{ LQ.paintT=0; lqPaint(); },250); }catch(err){} };
+  LQ.ws.onclose=()=>{ LQ.st='reconnecting…'; lqPaint(); setTimeout(lqStart,3000); };
+  LQ.ws.onerror=()=>{ LQ.st='connection error, retrying'; };
 }
-ltLoad(); setInterval(ltLoad,30000);
+async function ltLoad(){
+  try{
+    if(location.protocol==='file:') throw new Error('file');
+    const r=await fetch('/liq-today',{cache:'no-store'}); if(!r.ok) throw new Error('HTTP '+r.status);
+    LQ.srv=await r.json(); LQ.srvErr='';
+  }catch(e){ LQ.srv=null; LQ.srvErr=e.message; }
+  lqPaint();
+}
+function lqPaint(){
+  const m=v=>'$'+(v>=1e9?(v/1e9).toFixed(2)+'B':v>=1e6?(v/1e6).toFixed(2)+'M':v>=1e3?(v/1e3).toFixed(1)+'K':v.toFixed(0));
+  document.querySelectorAll('#lqscope [data-scope]').forEach(b=>b.classList.toggle('on',b.dataset.scope===LQ.scope));
+  const IN=lqIn(), ok=s=>!IN||IN.has(s);
+  /* per coin: the larger of the server's and this browser's count (the server has listened longer; this page may have caught more since it opened) */
+  const all={}, S=LQ.srv&&LQ.srv.coins||{};
+  for(const [k,c] of Object.entries(S)) all[k]={l:c.l||0,s:c.s||0,n:c.n||0,big:c.big||0,t:c.t||0};
+  for(const [k,c] of Object.entries(LQD.coins)){ const a=all[k]; if(!a||(c.l+c.s)>(a.l+a.s)) all[k]={...c}; }
+  const rows=Object.entries(all).filter(([s])=>ok(s)).map(([s,c])=>({s,l:c.l,sh:c.s,n:c.n,big:c.big,t:c.t,tot:c.l+c.s})).sort((a,b)=>b.tot-a.tot);
+  const L=rows.reduce((a,x)=>a+x.l,0), Sh=rows.reduce((a,x)=>a+x.sh,0), mx=rows.length?rows[0].tot:1;
+  const since=LQ.srv&&LQ.srv.since?Math.min(LQ.srv.since,LQD.since):LQD.since;
+  const scopeTxt=LQ.scope==='all'?'all coins':LQ.scope==='mine'?'your coins ('+lqMine().length+')':'top '+LQ.scope+' by futures volume';
+  $('ltstat').textContent='· '+LQ.st+(LQ.srv?' · + OCC server since '+new Date(LQ.srv.since).toLocaleTimeString():'');
+  $('lqlive').textContent=LQ.srv?'':'(this page counts from when it was opened today; with the OCC server running it also has everything since midnight)';
+  $('ltsum').innerHTML=rows.length?`${scopeTxt} · since ${new Date(since).toLocaleTimeString()}: <b>${m(L+Sh)}</b> liquidated on ${rows.length} coins · <span class="long">longs ${m(L)}</span> · <span class="short">shorts ${m(Sh)}</span> · ${L>Sh*1.5?'<b class="long">longs are being flushed</b>':Sh>L*1.5?'<b class="short">shorts are being squeezed</b>':'both sides hit'}`
+    :'Nothing recorded yet for '+scopeTxt+'. Liquidations appear here the moment they happen.';
+  $('ltbox').innerHTML=rows.length?`<table><tr><th>#</th><th>Coin</th><th>Total today</th><th>Longs liquidated</th><th>Shorts liquidated</th><th>Count</th><th>Biggest one</th><th>Last</th></tr>`+
+    rows.slice(0,LQ.scope==='all'?300:+LQ.scope||300).map((x,i)=>`<tr><td>${i+1}</td><td><a href="#" data-ltsym="${x.s}" style="color:inherit"><b>${x.s.replace(/USDT$/,'')}</b></a></td><td><b>${m(x.tot)}</b> <span style="display:inline-block;height:6px;width:${Math.max(2,x.tot/mx*90)}px;background:${x.l>=x.sh?'var(--long)':'var(--short)'};opacity:.6;vertical-align:middle"></span></td><td class="long">${m(x.l)}</td><td class="short">${m(x.sh)}</td><td>${x.n}</td><td>${m(x.big)}</td><td style="color:var(--mut)">${x.t?new Date(x.t).toLocaleTimeString():''}</td></tr>`).join('')+'</table>':'';
+  const F=LQD.feed.filter(x=>ok(x.s)).slice(-80).reverse();
+  $('lqfeed').innerHTML=F.length?F.map(x=>`<div><span style="color:var(--mut)">${new Date(x.t).toLocaleTimeString()}</span><a href="#" data-ltsym="${x.s}" style="color:inherit"><b>${x.s.replace(/USDT$/,'')}</b></a><span class="${x.side==='LONG'?'long':'short'}">${x.side} liq</span><span>${fmt(x.p)}</span><span style="color:var(--mut)">${m(x.v)}</span></div>`).join('')
+    :'<div style="color:var(--mut)">Waiting for the next liquidation…</div>';
+}
+document.addEventListener('click',async e=>{ const b=e.target.closest&&e.target.closest('[data-scope]'); if(!b) return;
+  LQ.scope=b.dataset.scope; localStorage.setItem('liq_scope',LQ.scope); if(/^\d+$/.test(LQ.scope)) await lqTop(); lqPaint(); });
+lqTop().then(lqPaint); lqStart(); setInterval(()=>{ lqTop(); lqPaint(); },60e3);
+ltLoad(); setInterval(ltLoad,15000);
 document.addEventListener('click',e=>{ const a=e.target.closest&&e.target.closest('[data-ltsym]'); if(!a) return; e.preventDefault(); $('sym').value=a.dataset.ltsym.replace(/USDT$/,''); $('load').click(); scrollTo({top:0,behavior:'smooth'}); });
 /* ---- 1 · live liquidations (wss forceOrder) — kept 24 h per coin in localStorage ---- */
 let WS=null, LIVE_SYM='', LIVE_PRICE=0, LIVE_STEP=0;

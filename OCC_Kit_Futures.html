@@ -1181,7 +1181,7 @@ function etfView0(){
   function paint(){
     const IN=inSet(),ok=s=>!IN||IN.has(s),all={},SV=S.srv&&S.srv.coins||{};
     for(const [k,c] of Object.entries(SV))all[k]={l:c.l||0,s:c.s||0,n:c.n||0,big:c.big||0,t:c.t||0};
-    for(const [k,c] of Object.entries(D.coins)){const a=all[k];if(!a||(c.l+c.s)>(a.l+a.s))all[k]={...c}}
+    for(const [k,c] of Object.entries(D.coins)){const a=all[k];if(!a||(c.l+c.s)>(a.l+a.s))all[k]={...c};else Object.assign(a,{lw:c.lw,sw:c.sw,lwv:c.lwv,swv:c.swv,lp:c.lp,sp:c.sp,p:c.p})}
     const rows=Object.entries(all).filter(([s])=>ok(s)).map(([k,c])=>({...c,sym:k,tot:c.l+c.s})).sort((a,b)=>b.tot-a.tot);
     const L=rows.reduce((a,x)=>a+x.l,0),Sh=rows.reduce((a,x)=>a+x.s,0),mx=rows.length?rows[0].tot:1;
     const since=S.srv&&S.srv.since?Math.min(S.srv.since,D.since):D.since;
@@ -1193,16 +1193,16 @@ function etfView0(){
       <div class="sub">${rows.length?`Since ${new Date(since).toLocaleTimeString()}: <b>${m(L+Sh)}</b> liquidated on ${rows.length} coins · <span class="pos">longs ${m(L)}</span> · <span class="neg">shorts ${m(Sh)}</span> · ${L>Sh*1.5?'<b class="pos">longs are being flushed</b>':Sh>L*1.5?'<b class="neg">shorts are being squeezed</b>':'both sides hit'}`:'Nothing recorded yet for these coins today. Liquidations appear here the moment they happen.'}</div>
       <div style="display:flex;gap:16px;flex-wrap:wrap">
       <div class="wrap" style="flex:2;min-width:320px;max-height:300px;overflow:auto"><table><thead><tr><th>Coin</th><th>Total today</th><th>Longs liq.</th><th>Shorts liq.</th><th>Count</th><th>Biggest</th><th>Last</th></tr></thead><tbody>${rows.slice(0,40).map(x=>
-        `<tr><td><b>${esc(x.sym.replace(/USDT$/,''))}</b></td><td><b>${m(x.tot)}</b> <span style="display:inline-block;height:6px;width:${Math.max(2,x.tot/mx*70)}px;background:${x.l>=x.s?'var(--long)':'var(--short)'};opacity:.6;vertical-align:middle"></span></td><td class="pos">${m(x.l)}</td><td class="neg">${m(x.s)}</td><td>${x.n}</td><td>${m(x.big)}</td><td class="dim">${x.t?new Date(x.t).toLocaleTimeString():''}</td></tr>`).join('')}</tbody></table></div>
+        `<tr><td><b>${esc(x.sym.replace(/USDT$/,''))}</b></td><td><b>${m(x.tot)}</b> <span style="display:inline-block;height:6px;width:${Math.max(2,x.tot/mx*70)}px;background:${x.l>=x.s?'var(--long)':'var(--short)'};opacity:.6;vertical-align:middle"></span></td><td class="pos">${m(x.l)}${x.lp?`<div class="dim mono" style="font-size:10px">at ${price(x.lp)}${x.lwv?' · avg '+price(x.lw/x.lwv):''}</div>`:''}</td><td class="neg">${m(x.s)}${x.sp?`<div class="dim mono" style="font-size:10px">at ${price(x.sp)}${x.swv?' · avg '+price(x.sw/x.swv):''}</div>`:''}</td><td>${x.n}</td><td>${m(x.big)}</td><td class="dim">${x.t?new Date(x.t).toLocaleTimeString():''}</td></tr>`).join('')}</tbody></table></div>
       <div style="flex:1;min-width:240px;max-height:300px;overflow:auto;font:12px var(--mono)"><div class="dim" style="margin-bottom:4px">Live feed</div>${F.length?F.map(x=>
-        `<div class="vrow"><span class="dim">${new Date(x.t).toLocaleTimeString()}</span><b>${esc(x.s.replace(/USDT$/,''))}</b><span class="${x.side==='LONG'?'pos':'neg'}">${x.side}</span><span>${m(x.v)}</span></div>`).join(''):'<div class="dim">Waiting for the next liquidation…</div>'}</div></div>
+        `<div class="vrow"><span class="dim">${new Date(x.t).toLocaleTimeString()}</span><b>${esc(x.s.replace(/USDT$/,''))}</b><span class="${x.side==='LONG'?'pos':'neg'}">${x.side}</span><span>@ ${price(x.p)}</span><span>${m(x.v)}</span></div>`).join(''):'<div class="dim">Waiting for the next liquidation…</div>'}</div></div>
       <div class="sub" style="margin-top:8px">LONG = a long position was force-closed (price fell through it); SHORT = a short was squeezed. Binance sends at most one liquidation per coin per second, so read totals as minimums.</div></div>`;
   }
   function ws(){let w;try{w=new WebSocket('wss://fstream.binance.com/market/ws/!forceOrder@arr')}catch(e){S.st='cannot connect';return}
     w.onopen=()=>{S.st='● live';paint()};
     w.onmessage=e=>{try{const o=JSON.parse(e.data).o;if(!o)return;if(D.day!==day())D={day:day(),since:Date.now(),coins:{},feed:[]};
       const side=o.S==='SELL'?'LONG':'SHORT',p=+(o.ap||o.p),v=p*+(o.z||o.q),t=+o.T||Date.now(),c=D.coins[o.s]=D.coins[o.s]||{l:0,s:0,n:0,big:0,t:0};
-      if(side==='LONG')c.l+=v;else c.s+=v;c.n++;c.big=Math.max(c.big,v);c.t=t;D.feed.push({s:o.s,side,p,v,t});if(D.feed.length>300)D.feed=D.feed.slice(-300);
+      if(side==='LONG'){c.l+=v;c.lw=(c.lw||0)+v*p;c.lwv=(c.lwv||0)+v;c.lp=p}else{c.s+=v;c.sw=(c.sw||0)+v*p;c.swv=(c.swv||0)+v;c.sp=p}c.p=p;c.n++;c.big=Math.max(c.big,v);c.t=t;D.feed.push({s:o.s,side,p,v,t});if(D.feed.length>300)D.feed=D.feed.slice(-300);
       save();if(!S.t)S.t=setTimeout(()=>{S.t=0;paint()},300)}catch(err){}};
     w.onclose=()=>{S.st='reconnecting…';paint();setTimeout(ws,3000)}}
   async function srv(){try{if(location.protocol==='file:')return;const r=await fetch('/liq-today',{cache:'no-store'});S.srv=r.ok?await r.json():null}catch(e){S.srv=null}paint()}

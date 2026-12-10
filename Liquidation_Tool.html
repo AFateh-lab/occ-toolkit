@@ -36,7 +36,7 @@
   .oi{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}.oi div{background:#0d1117;border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:12px}.oi b{display:block;font-size:16px}
   .hit{color:#ffa657;font-weight:700}
   .sup{color:#58a6ff}.res{color:#d2a8ff}.conf{color:var(--acc);font-weight:700}
-#lqscope button{font-size:12px;padding:4px 10px;cursor:pointer}#lqscope button.on{background:#f59e0b;color:#111;border-color:#f59e0b;font-weight:700}
+#lqscope button{width:auto!important;display:inline-block;margin:0!important;font-size:12px;padding:5px 12px;cursor:pointer;background:#1b2333!important;color:#c9d4e2!important;border:1px solid #2b3445!important;border-radius:16px}#lqscope button.on{background:#f59e0b!important;color:#111!important;border-color:#f59e0b!important;font-weight:700}
 #lqfeed>div{display:flex;gap:10px}
 </style>
 </head>
@@ -55,6 +55,8 @@
     </div>
     <button id="load">Load live data</button>
     <div id="mkt"></div>
+    <h2 style="margin-top:16px">Price range ahead — upper / lower bounds <span id="rgstat" style="font-size:11px;color:var(--mut);font-weight:400"></span></h2>
+    <div id="rgbox"></div>
     <div id="dirbox"></div>
     <div id="todaybox"></div>
     <div id="ladder"></div>
@@ -227,7 +229,7 @@ $('load').onclick=async()=>{
     { const r=SR.filter(l=>l.kind==='R').sort((a,b)=>a.p-b.p)[0], s2=SR.filter(l=>l.kind==='S').sort((a,b)=>b.p-a.p)[0];
       const ru=r?(r.p/price-1)*100:12, sd=s2?(1-s2.p/price)*100:12;
       dirVote('room', ru>=1.5*sd?1:sd>=1.5*ru?-1:0, `Next resistance ${r?'+'+ru.toFixed(2)+'%':'none within 12%'}, next support ${s2?'−'+sd.toFixed(2)+'%':'none within 12%'}`+(ru>=1.5*sd?': more room up':sd>=1.5*ru?': more room down':': similar room')); }
-    LIVE_PRICE=price; LIVE_STEP=step; todayPaint(sym,price,rows,SR); liveStart(sym); oiPaint(sym,price,rows); crowdPaint(sym); wallPaint(sym,price,step);
+    LIVE_PRICE=price; LIVE_STEP=step; todayPaint(sym,price,rows,SR); liveStart(sym); oiPaint(sym,price,rows); crowdPaint(sym); wallPaint(sym,price,step); rangePaint(sym,price,rows);
     const onLv=l=>rows.filter(r=>Math.abs(r.px-l.p)<=ON).reduce((a,r)=>a+(l.kind==='S'?r.l:r.s),0);
     const near=(kind,dir)=>SR.filter(l=>l.kind===kind).sort((a,b)=>dir*(a.p-b.p)).slice(0,3);
     const lvRow=l=>{ const w=onLv(l), pct=mx?w/mx:0; return `<tr><td class="${l.kind==='S'?'sup':'res'}">${l.kind==='S'?'Support':'Resistance'} · ${l.n}×</td><td>${fmt(l.p)}</td><td>${((l.p/price-1)*100).toFixed(2)}%</td><td>${w?`<span class="${l.kind==='S'?'long':'short'}">${l.kind==='S'?'long':'short'} liqs ${pct>=0.5?'<b>heavy</b>':pct>=0.2?'medium':'light'}</span>`:'<span style="color:var(--mut)">none</span>'}</td></tr>`; };
@@ -264,7 +266,7 @@ function lqStart(){
     const side=o.S==='SELL'?'LONG':'SHORT', p=+(o.ap||o.p), q=+(o.z||o.q), v=p*q, t=+o.T||Date.now();
     if(LQD.feed.some(y=>y.s===o.s&&y.t===t&&y.p===p)) return;
     const c=LQD.coins[o.s]=LQD.coins[o.s]||{l:0,s:0,n:0,big:0,t:0};
-    if(side==='LONG') c.l+=v; else c.s+=v; c.n++; c.big=Math.max(c.big,v); c.t=t;
+    if(side==='LONG'){ c.l+=v; c.lw=(c.lw||0)+v*p; c.lwv=(c.lwv||0)+v; c.lp=p; } else { c.s+=v; c.sw=(c.sw||0)+v*p; c.swv=(c.swv||0)+v; c.sp=p; } c.n++; c.big=Math.max(c.big,v); c.t=t; c.p=p;
     LQD.feed.push({s:o.s,side,p,v,t}); if(LQD.feed.length>300) LQD.feed=LQD.feed.slice(-300);
     lqSave(); if(!LQ.paintT) LQ.paintT=setTimeout(()=>{ LQ.paintT=0; lqPaint(); },250); }catch(err){} };
   LQ.ws.onclose=()=>{ LQ.st='reconnecting…'; lqPaint(); setTimeout(lqStart,3000); };
@@ -285,8 +287,8 @@ function lqPaint(){
   /* per coin: the larger of the server's and this browser's count (the server has listened longer; this page may have caught more since it opened) */
   const all={}, S=LQ.srv&&LQ.srv.coins||{};
   for(const [k,c] of Object.entries(S)) all[k]={l:c.l||0,s:c.s||0,n:c.n||0,big:c.big||0,t:c.t||0};
-  for(const [k,c] of Object.entries(LQD.coins)){ const a=all[k]; if(!a||(c.l+c.s)>(a.l+a.s)) all[k]={...c}; }
-  const rows=Object.entries(all).filter(([s])=>ok(s)).map(([s,c])=>({s,l:c.l,sh:c.s,n:c.n,big:c.big,t:c.t,tot:c.l+c.s})).sort((a,b)=>b.tot-a.tot);
+  for(const [k,c] of Object.entries(LQD.coins)){ const a=all[k]; if(!a||(c.l+c.s)>(a.l+a.s)) all[k]={...c}; else Object.assign(a,{lw:c.lw,sw:c.sw,lwv:c.lwv,swv:c.swv,lp:c.lp,sp:c.sp,p:c.p}); }
+  const rows=Object.entries(all).filter(([s])=>ok(s)).map(([s,c])=>({s,l:c.l,sh:c.s,n:c.n,big:c.big,t:c.t,tot:c.l+c.s,la:c.lwv?c.lw/c.lwv:0,sa:c.swv?c.sw/c.swv:0,lp:c.lp,sp:c.sp,p:c.p})).sort((a,b)=>b.tot-a.tot);
   const L=rows.reduce((a,x)=>a+x.l,0), Sh=rows.reduce((a,x)=>a+x.sh,0), mx=rows.length?rows[0].tot:1;
   const since=LQ.srv&&LQ.srv.since?Math.min(LQ.srv.since,LQD.since):LQD.since;
   const scopeTxt=LQ.scope==='all'?'all coins':LQ.scope==='mine'?'your coins ('+lqMine().length+')':'top '+LQ.scope+' by futures volume';
@@ -295,7 +297,7 @@ function lqPaint(){
   $('ltsum').innerHTML=rows.length?`${scopeTxt} · since ${new Date(since).toLocaleTimeString()}: <b>${m(L+Sh)}</b> liquidated on ${rows.length} coins · <span class="long">longs ${m(L)}</span> · <span class="short">shorts ${m(Sh)}</span> · ${L>Sh*1.5?'<b class="long">longs are being flushed</b>':Sh>L*1.5?'<b class="short">shorts are being squeezed</b>':'both sides hit'}`
     :'Nothing recorded yet for '+scopeTxt+'. Liquidations appear here the moment they happen.';
   $('ltbox').innerHTML=rows.length?`<table><tr><th>#</th><th>Coin</th><th>Total today</th><th>Longs liquidated</th><th>Shorts liquidated</th><th>Count</th><th>Biggest one</th><th>Last</th></tr>`+
-    rows.slice(0,LQ.scope==='all'?300:+LQ.scope||300).map((x,i)=>`<tr><td>${i+1}</td><td><a href="#" data-ltsym="${x.s}" style="color:inherit"><b>${x.s.replace(/USDT$/,'')}</b></a></td><td><b>${m(x.tot)}</b> <span style="display:inline-block;height:6px;width:${Math.max(2,x.tot/mx*90)}px;background:${x.l>=x.sh?'var(--long)':'var(--short)'};opacity:.6;vertical-align:middle"></span></td><td class="long">${m(x.l)}</td><td class="short">${m(x.sh)}</td><td>${x.n}</td><td>${m(x.big)}</td><td style="color:var(--mut)">${x.t?new Date(x.t).toLocaleTimeString():''}</td></tr>`).join('')+'</table>':'';
+    rows.slice(0,LQ.scope==='all'?300:+LQ.scope||300).map((x,i)=>`<tr><td>${i+1}</td><td><a href="#" data-ltsym="${x.s}" style="color:inherit"><b>${x.s.replace(/USDT$/,'')}</b></a></td><td><b>${m(x.tot)}</b> <span style="display:inline-block;height:6px;width:${Math.max(2,x.tot/mx*90)}px;background:${x.l>=x.sh?'var(--long)':'var(--short)'};opacity:.6;vertical-align:middle"></span></td><td class="long">${m(x.l)}${x.lp?`<div style="font-size:11px;color:var(--mut)">at ${fmt(x.lp)}${x.la?' · avg '+fmt(x.la):''}</div>`:''}</td><td class="short">${m(x.sh)}${x.sp?`<div style="font-size:11px;color:var(--mut)">at ${fmt(x.sp)}${x.sa?' · avg '+fmt(x.sa):''}</div>`:''}</td><td>${x.n}</td><td>${m(x.big)}</td><td style="color:var(--mut)">${x.t?new Date(x.t).toLocaleTimeString():''}${x.p?`<div style="font-size:11px">@ ${fmt(x.p)}</div>`:''}</td></tr>`).join('')+'</table>':'';
   const F=LQD.feed.filter(x=>ok(x.s)).slice(-80).reverse();
   $('lqfeed').innerHTML=F.length?F.map(x=>`<div><span style="color:var(--mut)">${new Date(x.t).toLocaleTimeString()}</span><a href="#" data-ltsym="${x.s}" style="color:inherit"><b>${x.s.replace(/USDT$/,'')}</b></a><span class="${x.side==='LONG'?'long':'short'}">${x.side} liq</span><span>${fmt(x.p)}</span><span style="color:var(--mut)">${m(x.v)}</span></div>`).join('')
     :'<div style="color:var(--mut)">Waiting for the next liquidation…</div>';
@@ -341,6 +343,28 @@ function liveStart(sym){
 }
 setInterval(()=>{ if(LIVE_SYM) livePaint(); },30000);   /* rolls the 24 h window and the last-hour total */
 
+/* ---- price range ahead: upper / lower bounds from realized volatility (same method as the OCC Toolkit's band).
+   Std-dev of log returns per bar × √bars ahead, around the price; 68% = 1σ, 95% = 1.96σ. No direction is implied.
+   Each band is walked forward over the coin's own history: "held" = how often price actually ended inside it. ---- */
+async function rangePaint(sym,now,rows){
+  const box=$('rgbox'); box.innerHTML='<div class="note">Loading price history…</div>';
+  try{
+    const kl=async(i,n)=>(await (await fetch(`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}&interval=${i}&limit=${n}`)).json()).map(k=>({h:+k[2],l:+k[3],c:+k[4]}));
+    const [m15,h1,h4]=await Promise.all([kl('15m',1000),kl('1h',1000),kl('4h',1000)]);
+    const sig=b=>{const r=[];for(let i=1;i<b.length;i++)r.push(Math.log(b[i].c/b[i-1].c));const m=r.reduce((a,x)=>a+x,0)/r.length;return Math.sqrt(r.reduce((a,x)=>a+(x-m)**2,0)/(r.length-1))};
+    const held=(b,ah,z,lb)=>{let n=0,ok=0;for(let i=lb;i+ah<b.length;i+=Math.max(1,ah>>1)){const s=sig(b.slice(i-lb,i))*Math.sqrt(ah),p=b[i].c,e=b[i+ah].c;if(e>=p*Math.exp(-z*s)&&e<=p*Math.exp(z*s))ok++;n++}return n>=12?ok/n*100:null};
+    const R=rows||[], big=(f,k)=>{const x=R.filter(f).sort((a,b)=>b[k]-a[k])[0];return x?fmt(x.px):'–'};
+    /* biggest estimated cluster inside the band: long liquidations below, short liquidations above */
+    const near=(lo,hi)=>[big(r=>r.px<now&&r.px>=lo,'l'),big(r=>r.px>now&&r.px<=hi,'s')];
+    const H=[['next 1 hour',m15,4],['next 4 hours',m15,16],['next 24 hours',h1,24],['next 3 days',h1,72],['next 7 days',h1,168],['next 30 days',h4,180]];
+    box.innerHTML=`<table><tr><th>Ahead</th><th>Lower bound (68%)</th><th>Upper bound (68%)</th><th>Lower (95%)</th><th>Upper (95%)</th><th title="how often, on this coin's own history, price ended inside the 68% band">Held</th><th title="biggest estimated liquidation cluster inside the 68% band: longs below / shorts above">Biggest liq. cluster inside (below / above)</th></tr>`+
+      H.map(([lab,b,ah])=>{const lb=Math.min(b.length-ah*2-20,Math.max(120,ah*3)), s=sig(b.slice(-lb))*Math.sqrt(ah);
+        const lo1=now*Math.exp(-s),hi1=now*Math.exp(s),lo2=now*Math.exp(-1.96*s),hi2=now*Math.exp(1.96*s),h=held(b,ah,1,lb),[cl,ch]=near(lo1,hi1);
+        return `<tr><td><b>${lab}</b></td><td class="long">${fmt(lo1)} <span style="color:var(--mut);font-size:11px">−${((1-lo1/now)*100).toFixed(2)}%</span></td><td class="short">${fmt(hi1)} <span style="color:var(--mut);font-size:11px">+${((hi1/now-1)*100).toFixed(2)}%</span></td><td style="color:var(--mut)">${fmt(lo2)}</td><td style="color:var(--mut)">${fmt(hi2)}</td><td style="color:${h==null?'var(--mut)':Math.abs(h-68)<=8?'var(--long)':'#f59e0b'}">${h==null?'–':h.toFixed(0)+'%'}</td><td style="font-size:12px">${cl} / ${ch}</td></tr>`}).join('')+'</table>'+
+      `<div class="note">From ${fmt(now)}. <b>68% band</b>: price usually ends inside it (about 2 times in 3); <b>95% band</b>: a break beyond it is rare. Built from this coin's own volatility (standard deviation of returns, scaled by √time) — it gives a range, <b>not a direction</b>. <b>Held</b> checks the 68% band against this coin's history: near 68% = reliable, well below = moves are wilder than the band (fat tails). A liquidation cluster just inside a bound is a likely magnet; one just outside can push price through it. Estimates only.</div>`;
+    $('rgstat').textContent='· '+sym.replace(/USDT$/,'');
+  }catch(e){ box.innerHTML='<div class="note">Range not available: '+e.message+'</div>'; }
+}
 /* ---- 3 · who is crowded: top traders' long/short and the funding trend ---- */
 async function crowdPaint(sym){
   try{

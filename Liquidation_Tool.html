@@ -519,7 +519,7 @@ $('sym').addEventListener('keydown',e=>{if(e.key==='Enter')$('load').click()});
 $('load').click();
 </script>
 <div id="qsym" style="position:fixed;right:16px;bottom:16px;z-index:50;display:flex;gap:6px;align-items:center;background:#151c29;border:1px solid #2b3445;border-radius:12px;padding:8px 10px;box-shadow:0 10px 30px -10px #000">
-  <span style="font-size:12px;color:var(--mut)">Coin</span><input id="qsymin" list="coinlist" placeholder="BTC" style="width:90px">
+  <span style="font-size:12px;color:var(--mut)">Coin</span><select id="qsymsel" style="width:130px;cursor:pointer"><option>BTC</option></select><input id="qsymin" list="coinlist" placeholder="type…" style="width:70px">
   <button id="qsymgo" style="font-weight:700">Load</button><button id="qsymtop" title="back to the top">↑</button></div>
 <script>
 /* quick coin switcher: always on screen, so a new coin can be loaded from anywhere on the page */
@@ -528,6 +528,16 @@ $('load').click();
   i.value=s.value;s.addEventListener('input',()=>{i.value=s.value});
   document.getElementById('qsymgo').onclick=go;i.addEventListener('keydown',e=>{if(e.key==='Enter')go()});
   document.getElementById('qsymtop').onclick=()=>scrollTo({top:0,behavior:'smooth'});})();
+/* coin dropdown: your coins first, then the top 100 Binance futures by 24 h volume; choosing one loads it at once */
+(async function(){const sel=document.getElementById('qsymsel'),s=document.getElementById('sym');
+  const mine=(typeof lqMine==='function'?lqMine():[]).map(x=>x.replace(/USDT$/,''));
+  let top=[];try{const a=await (await fetch('https://fapi.binance.com/fapi/v1/ticker/24hr')).json();
+    top=a.filter(x=>/USDT$/.test(x.symbol)).sort((x,y)=>y.quoteVolume-x.quoteVolume).slice(0,100).map(x=>x.symbol.replace(/USDT$/,''));}catch(e){}
+  const opt=v=>`<option value="${v}">${v}</option>`;
+  sel.innerHTML=`<optgroup label="★ My coins">${mine.map(opt).join('')}</optgroup><optgroup label="Top 100 by volume">${top.map((x,i)=>`<option value="${x}">${i+1}. ${x}</option>`).join('')}</optgroup>`;
+  const sync=()=>{const v=(s.value||'').toUpperCase().replace(/USDT$/,'');if(![...sel.options].some(o=>o.value===v))sel.insertAdjacentHTML('afterbegin',opt(v));sel.value=v;document.getElementById('qsymin').value='';};
+  sync();s.addEventListener('change',sync);document.getElementById('load').addEventListener('click',()=>setTimeout(sync,0));
+  sel.addEventListener('change',()=>{s.value=sel.value;document.getElementById('load').click();scrollTo({top:0,behavior:'smooth'});});})();
 </script>
 </body>
 </html>

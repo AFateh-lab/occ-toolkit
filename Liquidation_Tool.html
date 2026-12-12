@@ -208,15 +208,22 @@ $('load').onclick=async()=>{
       </table>
       <div class="note">Each ladder row below shows the <b>estimated amount liquidated at that price</b>, its distance from the current price in %, and the cumulative total liquidated if price travels from the current price to that level. Estimate: the open interest in $ (${usdM(oiUsd)} a side) shared over the levels by where volume traded and a 10x–100x leverage mix. Binance does not publish real positions, so treat it as an upper estimate, not a measurement.</div>`;
     let html='',placed=false; const srLeft=SR.slice().sort((a,b)=>b.p-a.p);
+    /* ladder lean: short liquidations above vs long liquidations below, within 1% / 2% / 3%, nearer bands weighted more */
+    const lean=(()=>{ const band=d=>{ const W=r=>Math.abs(r.px/price-1)<=d+1e-9; return [rows.filter(r=>W(r)&&r.px>price).reduce((a,r)=>a+(r.usd||0),0), rows.filter(r=>W(r)&&r.px<price).reduce((a,r)=>a+(r.usd||0),0)]; };
+      let sc=0,wt=0; const det=[]; [[0.01,3],[0.02,2],[0.03,1]].forEach(([d,w])=>{ const [u,dn]=band(d), q=Math.log((u+1)/(dn+1)); sc+=w*q; wt+=w; det.push(`±${d*100}%: ${usdM(u)} above vs ${usdM(dn)} below`); });
+      sc/=wt; const up=sc>0, st=Math.abs(sc), lvl=st>=0.6?'strong':st>=0.25?'moderate':'';
+      const tgt=rows.filter(r=>up?r.px>price&&r.px/price-1<=0.03:r.px<price&&1-r.px/price<=0.03).sort((a,b)=>(b.usd||0)-(a.usd||0))[0];
+      return !lvl?`<div style="margin:6px 0 8px 118px;padding:8px 12px;border-radius:8px;border:1px solid var(--mut);color:var(--mut);font-weight:600"><b style="font-size:20px">⇕</b>&nbsp;Balanced — no clear pull either way <div style="font-size:11px;font-weight:400">${det.join(' · ')}</div></div>`
+        :`<div style="margin:6px 0 8px 118px;padding:8px 12px;border-radius:8px;border:2px solid ${up?'var(--short)':'var(--long)'};color:${up?'var(--short)':'var(--long)'};font-weight:600"><b style="font-size:24px">${up?'▲':'▼'}</b>&nbsp;Tends to move <b>${up?'UP':'DOWN'}</b> (${lvl}) — toward ${up?'short':'long'} liquidations${tgt?' at <b>'+fmt(tgt.px)+'</b> ('+(up?'+':'')+((tgt.px/price-1)*100).toFixed(2)+'%)':''} <div style="font-size:11px;font-weight:400;color:var(--mut);margin-top:2px">${det.join(' · ')}</div></div>`; })();
     const srLine=l=>`<div class="srline ${l.kind==='S'?'sup':'res'}"><span class="p">${fmt(l.p)}</span><span class="dash"></span>${l.kind==='S'?'Support':'Resistance'} · ${l.n} touches</div>`;
     for(const r of rows){
-      while(srLeft.length&&srLeft[0].p>=r.px){ const l=srLeft.shift(); if(!placed&&l.p<price){html+=`<div class="lv now"><span class="p">${fmt(price)}</span>◀ current price</div>`;placed=true} html+=srLine(l); }
-      if(!placed&&r.px<price){html+=`<div class="lv now"><span class="p">${fmt(price)}</span>◀ current price</div>`;placed=true}
+      while(srLeft.length&&srLeft[0].p>=r.px){ const l=srLeft.shift(); if(!placed&&l.p<price){html+=`<div class="lv now"><span class="p">${fmt(price)}</span>◀ current price</div>`+lean;placed=true} html+=srLine(l); }
+      if(!placed&&r.px<price){html+=`<div class="lv now"><span class="p">${fmt(price)}</span>◀ current price</div>`+lean;placed=true}
       const tot=r.l+r.s, w=Math.max(2,tot/mx*220), col=r.s?'var(--short)':'var(--long)';
       const on=nearLevel(r.px,SR,ON/0.75);
       html+=`<div class="lv" data-px="${r.px}"><span class="p">${fmt(r.px)}</span><span style="font:12px ui-monospace,monospace;width:58px;text-align:right;color:${col}" title="Distance from the current price">${r.px>=price?'+':''}${((r.px/price-1)*100).toFixed(2)}%</span><span class="bar" style="width:${w}px;background:${col};opacity:${.35+.65*tot/mx}"></span><span style="font:600 12px ui-monospace,monospace;color:${col};min-width:62px" title="Estimated ${r.s?'short':'long'} positions liquidated at this price">${usdM(r.usd)}</span><span style="font:11px ui-monospace,monospace;color:var(--mut)" title="Cumulative: estimated total liquidated if price moves from the current price to this level">total to here ${usdM(r.cum)}</span>${on?'<span class="conf" title="on a support/resistance level">★</span>':''}</div>`;
     }
-    srLeft.forEach(l=>{ if(!placed&&l.p<price){html+=`<div class="lv now"><span class="p">${fmt(price)}</span>◀ current price</div>`;placed=true} html+=srLine(l); });
+    srLeft.forEach(l=>{ if(!placed&&l.p<price){html+=`<div class="lv now"><span class="p">${fmt(price)}</span>◀ current price</div>`+lean;placed=true} html+=srLine(l); });
     $('ladder').innerHTML=html;
     DIR={}; WK={};
     { const big=mx*0.5, up=rows.filter(r=>r.px>price&&r.s>=big&&r.px/price-1<=0.03).sort((a,b)=>a.px-b.px)[0], dn=rows.filter(r=>r.px<price&&r.l>=big&&1-r.px/price<=0.03).sort((a,b)=>b.px-a.px)[0];

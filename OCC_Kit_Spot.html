@@ -310,7 +310,18 @@ const KLINE_URLS={
   spot:['https://api.binance.com/api/v3/klines','https://data-api.binance.vision/api/v3/klines'],
   fut:['https://fapi.binance.com/fapi/v1/klines'],
   coinm:['https://dapi.binance.com/dapi/v1/klines']};
-async function jget(url){const r=await fetch(url);if(!r.ok)throw new Error(r.status===400?'not listed on this market':'HTTP '+r.status);return r.json()}
+/* fetch JSON with retries: Binance answers 429/418 when too many requests arrive at once (several pages or kits open) and
+   a network blip gives "Failed to fetch". Wait (honouring Retry-After) and try again, up to 4 times, before giving up. */
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function jget(url){
+  for(let i=0;;i++){
+    let r;try{r=await fetch(url)}catch(e){if(i<3){await sleep(800*2**i);continue}throw new Error('network error — check your connection')}
+    if(r.ok)return r.json();
+    if(r.status===400)throw new Error('not listed on this market');
+    if((r.status===429||r.status===418||r.status>=500)&&i<4){const ra=+r.headers.get('Retry-After');await sleep(ra?ra*1000:1500*2**i);continue}
+    throw new Error(r.status===429||r.status===418?'Binance rate limit — retry in a minute':'HTTP '+r.status);
+  }
+}
 async function klines(venue,sym,tf,limit){
   let err;
   for(const u of KLINE_URLS[venue]){
@@ -319,6 +330,8 @@ async function klines(venue,sym,tf,limit){
       const all=raw.map(r=>({t:r[0],o:+r[1],h:+r[2],l:+r[3],c:+r[4],v:+r[5]}));
       return{k:all.slice(0,-1),px:all[all.length-1].c};
     }catch(e){err=e}}
+  /* a coin not listed on spot (e.g. XAG, XAU, new listings) still has a price on USDT-M futures: read that instead */
+  if(venue==='spot'){try{const r=await klines('fut',sym,tf,limit);r.viaFut=true;return r}catch(e){}}
   throw err||new Error('no data');
 }
 
@@ -399,6 +412,9 @@ async function runAll(){
     for(const [B,c] of plan){const key=B.id+'|'+c;
       try{ST.res[key]=await B.read(c)}catch(e){ST.res[key]={err:(e&&e.message)||'no data'}}
       ST.done++;paint();}
+    /* second pass: re-read only the coins that failed on a temporary error, after a short pause */
+    const retry=plan.filter(([B,c])=>{const r=ST.res[B.id+'|'+c];return r&&r.err&&!/not listed/.test(r.err)});
+    if(retry.length){await sleep(3000);for(const [B,c] of retry){try{ST.res[B.id+'|'+c]=await B.read(c)}catch(e){}paint();await sleep(150)}}
     ST.at=Date.now();
   }finally{ST.busy=false;paint()}
 }

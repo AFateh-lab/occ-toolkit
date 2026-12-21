@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OCC Market Cap</title>
+<link rel="icon" href="market_cap_logo.svg" type="image/svg+xml">
+<style>
+:root{--bg:#0b0f16;--card:#121823;--line:#232c3b;--tx:#e6edf6;--mu:#8a97ab;--up:#22c55e;--dn:#ef4444;--ac:#38bdf8}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:#0b0f16f0;z-index:5;flex-wrap:wrap}
+header img{width:30px;height:30px}header b{font-size:17px}header nav{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
+header nav a{color:var(--mu);text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:4px 9px;font-size:12px}
+main{padding:14px 16px;max-width:1500px;margin:auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin-bottom:14px}
+.kpis{display:flex;gap:10px;flex-wrap:wrap}.kpi{background:#0f141d;border:1px solid var(--line);border-radius:10px;padding:8px 12px;min-width:150px}
+.kpi small{color:var(--mu);display:block;font-size:11px}.kpi span{font-size:18px;font-weight:700}
+.ctl{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:6px 0 10px}
+.ctl input,.ctl select,.ctl button{background:#0f141d;color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:5px 9px;font:inherit}
+.ctl button{cursor:pointer}.ctl button.on{border-color:var(--ac);color:var(--ac)}
+table{border-collapse:collapse;width:100%}th,td{padding:5px 7px;text-align:right;white-space:nowrap;border-bottom:1px solid #1a2230}
+th{color:var(--mu);font-weight:600;font-size:12px;cursor:pointer;position:sticky;top:52px;background:var(--card)}
+td.l,th.l{text-align:left}tr.row{cursor:pointer}tr.row:hover{background:#17202e}tr.sel{background:#1a2638}
+.up{color:var(--up)}.dn{color:var(--dn)}.mu{color:var(--mu)}.tiny{font-size:11px;color:var(--mu)}
+.wrap{overflow:auto;max-height:72vh}
+#det h2{margin:0 0 4px;font-size:18px}svg text{fill:var(--mu);font-size:11px}
+.est{color:#f59e0b}.bar{display:inline-block;height:8px;border-radius:2px;vertical-align:middle}
+</style></head><body>
+<header><img src="market_cap_logo.svg" alt=""><b>OCC Market Cap</b><span class="tiny">every coin's market value, from 10 minutes to all time</span>
+<nav><a href="OCC_Toolkit_Power_v4.html">OCC Toolkit ↗</a><a href="OCC_Kit_Spot.html">Spot kit</a><a href="OCC_Kit_Futures.html">Futures kit</a><a href="Liquidation_Tool.html">Liquidations</a><a href="ETF_Flows.html">ETF flows</a></nav></header>
+<main>
+<div class="card"><div class="kpis" id="kpis"><div class="kpi"><small>Total crypto market cap</small><span>reading…</span></div></div></div>
+
+<div class="card" id="det" style="display:none"></div>
+
+<div class="card">
+<div class="ctl"><b>All coins</b>
+<input id="q" placeholder="find coin…" size="12">
+<select id="n"><option value="50">Top 50</option><option value="100" selected>Top 100</option><option value="250">Top 250</option></select>
+<label class="tiny"><input type="checkbox" id="nostable" checked> hide stablecoins</label>
+<button id="rf">Refresh</button><span class="tiny" id="st"></span></div>
+<div class="tiny" style="margin-bottom:6px">Each % is how much the coin's market cap rose or fell over that window. Click a coin for its year-by-year history. Click a column header to sort.</div>
+<div class="wrap"><table id="tb"><thead></thead><tbody></tbody></table></div>
+</div>
+<div class="tiny">Sources: CoinGecko (market cap, supply, 1 h – 1 year), Binance candles (10 min – 4 h, and years before the last 12 months). Short windows use price × circulating supply. <span class="est">Amber</span> years are estimates: that year's price × today's supply, since free data has no older supply history. Market readings only, not financial advice.</div>
+</main>
+<script>
+const CG='https://api.coingecko.com/api/v3';
+const STABLE=new Set(['usdt','usdc','dai','fdusd','tusd','usde','usds','pyusd','usdd','busd','frax','usd0','usdx','eurc','gusd','lusd','susd','bfusd','usd1','rlusd','usdtb','susde','buidl','usdf','usdg']);
+const WIN=[['m10','10m'],['m15','15m'],['m30','30m'],['h1','1h'],['h4','4h'],['d1','24h'],['d7','7d'],['d30','30d'],['y1','1y']];
+let coins=[],shortP={},sortK='cap',sortD=-1,sel=null;
+const $=s=>document.querySelector(s);
+const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+async function jget(u,tries=4){for(let i=0;;i++){let r;try{r=await fetch(u)}catch(e){if(i<tries){await sleep(1000*2**i);continue}throw e}
+ if(r.ok)return r.json();if((r.status===429||r.status>=500)&&i<tries){await sleep(2000*2**i);continue}const e=new Error('HTTP '+r.status);e.status=r.status;throw e}}
+function fmt(v){if(v==null||!isFinite(v))return '–';const a=Math.abs(v);return '$'+(a>=1e12?(v/1e12).toFixed(2)+'T':a>=1e9?(v/1e9).toFixed(2)+'B':a>=1e6?(v/1e6).toFixed(1)+'M':a>=1e3?(v/1e3).toFixed(0)+'K':v.toFixed(0))}
+function pc(v){if(v==null||!isFinite(v))return '<span class="mu">–</span>';return `<span class="${v>=0?'up':'dn'}">${v>=0?'+':''}${v.toFixed(Math.abs(v)<10?2:1)}%</span>`}
+function cache(k,v){try{if(v===undefined)return JSON.parse(localStorage.getItem(k)||'null');localStorage.setItem(k,JSON.stringify(v))}catch(e){return null}}
+
+async function loadGlobal(){try{const g=(await jget(CG+'/global')).data;
+ const tot=g.total_market_cap.usd,ch=g.market_cap_change_percentage_24h_usd,btc=g.market_cap_percentage.btc,eth=g.market_cap_percentage.eth;
+ $('#kpis').innerHTML=`<div class="kpi"><small>Total crypto market cap</small><span>${fmt(tot)}</span> ${pc(ch)} <span class="tiny">24h</span></div>
+ <div class="kpi"><small>Bitcoin share</small><span>${btc.toFixed(1)}%</span></div><div class="kpi"><small>Ether share</small><span>${eth.toFixed(1)}%</span></div>
+ <div class="kpi"><small>Coins tracked by CoinGecko</small><span>${g.active_cryptocurrencies.toLocaleString()}</span></div>`}catch(e){}}
+
+async function loadCoins(){const n=+$('#n').value,pages=Math.ceil(n/250)||1,out=[];
+ $('#st').textContent='reading market caps…';
+ try{for(let p=1;p<=pages;p++){const per=Math.min(250,n);out.push(...await jget(`${CG}/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=${per}&page=${p}&price_change_percentage=1h,24h,7d,30d,1y`))}
+  cache('mcap_markets',{at:Date.now(),d:out})}catch(e){const c=cache('mcap_markets');if(c){out.push(...c.d);$('#st').textContent='CoinGecko busy — showing saved copy from '+new Date(c.at).toLocaleTimeString()}else{$('#st').textContent='CoinGecko not reachable: '+e.message;return}}
+ coins=out.slice(0,n).map(c=>({id:c.id,sym:c.symbol.toUpperCase(),name:c.name,img:c.image,rank:c.market_cap_rank,cap:c.market_cap,price:c.current_price,supply:c.circulating_supply,
+  ath:c.ath,athDate:c.ath_date,h1:c.price_change_percentage_1h_in_currency,d1:c.market_cap_change_percentage_24h??c.price_change_percentage_24h_in_currency,
+  d7:c.price_change_percentage_7d_in_currency,d30:c.price_change_percentage_30d_in_currency,y1:c.price_change_percentage_1y_in_currency,stable:STABLE.has(c.symbol.toLowerCase())}));
+ paint();$('#st').textContent=`${coins.length} coins · market caps ${new Date().toLocaleTimeString()} · reading 10 min – 4 h…`;loadShort()}
+
+/* 10m-4h: Binance 5-minute candles; spot first, futures for coins spot doesn't list */
+async function k5(sym){for(const u of[`https://data-api.binance.vision/api/v3/klines?symbol=${sym}USDT&interval=5m&limit=49`,`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}USDT&interval=5m&limit=49`]){
+ try{const k=await jget(u,2);if(Array.isArray(k)&&k.length>2)return k}catch(e){if(e.status&&e.status!==400)throw e}}return null}
+async function loadShort(){const list=coins.filter(c=>!c.stable);let i=0,done=0;
+ async function worker(){while(i<list.length){const c=list[i++];try{const k=await k5(c.sym);if(k){const last=+k[k.length-1][4],back=n=>{const r=k[k.length-1-n];return r?(last/+r[4]-1)*100:null};
+   shortP[c.id]={m10:back(2),m15:back(3),m30:back(6),h1:back(12),h4:back(48)}}}catch(e){}
+  if(++done%10===0){paint();$('#st').textContent=`reading 10 min – 4 h… ${done}/${list.length}`}}}
+ await Promise.all([1,2,3,4,5,6].map(worker));paint();$('#st').textContent=`${coins.length} coins · updated ${new Date().toLocaleTimeString()} · refreshes every 2 min`}
+
+function val(c,k){if(k==='cap'||k==='rank')return c[k];if(['m10','m15','m30','h4'].includes(k))return shortP[c.id]?.[k];if(k==='h1')return shortP[c.id]?.h1??c.h1;return c[k]}
+function paint(){const q=$('#q').value.trim().toLowerCase(),ns=$('#nostable').checked;
+ $('#tb thead').innerHTML='<tr><th data-k="rank">#</th><th class="l" data-k="name">Coin</th><th data-k="cap">Market cap</th>'+WIN.map(w=>`<th data-k="${w[0]}">${w[1]}</th>`).join('')+'<th data-k="athd">From top</th></tr>';
+ let rows=coins.filter(c=>(!ns||!c.stable)&&(!q||c.sym.toLowerCase().includes(q)||c.name.toLowerCase().includes(q)));
+ rows.forEach(c=>c.athd=c.ath?(c.price/c.ath-1)*100:null);
+ rows.sort((a,b)=>{const x=sortK==='name'?a.name:sortK==='athd'?a.athd:val(a,sortK),y=sortK==='name'?b.name:sortK==='athd'?b.athd:val(b,sortK);if(x==null)return 1;if(y==null)return -1;return(x>y?1:x<y?-1:0)*sortD*(sortK==='name'||sortK==='rank'?-1:1)});
+ $('#tb tbody').innerHTML=rows.map(c=>`<tr class="row${sel===c.id?' sel':''}" data-id="${c.id}"><td class="mu">${c.rank??''}</td><td class="l"><img src="${c.img}" width="16" height="16" style="vertical-align:middle"> <b>${c.sym}</b> <span class="tiny">${c.name}</span></td><td>${fmt(c.cap)}</td>${WIN.map(w=>`<td>${pc(val(c,w[0]))}</td>`).join('')}<td>${pc(c.athd)}</td></tr>`).join('');
+ document.querySelectorAll('#tb th').forEach(th=>th.onclick=()=>{const k=th.dataset.k;sortD=sortK===k?-sortD:-1;sortK=k;paint()});
+ document.querySelectorAll('#tb tr.row').forEach(tr=>tr.onclick=()=>detail(tr.dataset.id))}
+
+/* coin detail: year by year */
+async function detail(id){sel=id;paint();const c=coins.find(x=>x.id===id),box=$('#det');box.style.display='';
+ box.innerHTML=`<h2><img src="${c.img}" width="20" style="vertical-align:middle"> ${c.name} (${c.sym}) — market cap ${fmt(c.cap)}</h2><div class="tiny">reading history…</div>`;
+ box.scrollIntoView({behavior:'smooth'});
+ let real=[];try{real=(await jget(`${CG}/coins/${id}/market_chart?vs_currency=usd&days=365&interval=daily`)).market_caps||[]}catch(e){}
+ let mon=null;for(const u of[`https://data-api.binance.vision/api/v3/klines?symbol=${c.sym}USDT&interval=1M&limit=1000`,`https://fapi.binance.com/fapi/v1/klines?symbol=${c.sym}USDT&interval=1M&limit=1000`]){try{const k=await jget(u,2);if(Array.isArray(k)&&k.length){mon=k;break}}catch(e){}}
+ const sup=c.supply||(c.cap/c.price),realFrom=real.length?real[0][0]:Infinity;
+ const realAt=t=>{let best=null;for(const r of real){if(r[0]<=t)best=r;else break}return best&&t-best[0]<4*864e5?best[1]:null};
+ /* monthly series: real where we have it, else price x today's supply */
+ const pts=[];(mon||[]).forEach(k=>{const t=+k[6],r=t>=realFrom?realAt(t):null;pts.push({t,v:r??+k[4]*sup,est:r==null})});
+ if(!mon&&real.length)real.forEach((r,i)=>{if(i%30===0)pts.push({t:r[0],v:r[1],est:false})});
+ pts.push({t:Date.now(),v:c.cap,est:false});
+ /* year ends */
+ const years={};pts.forEach(p=>{const y=new Date(p.t).getUTCFullYear();years[y]=p});
+ const ys=Object.keys(years).map(Number).sort();let prev=null;
+ const yrRows=ys.map(y=>{const p=years[y],ch=prev?(p.v/prev.v-1)*100:null;prev=p;return{y,p,ch}});
+ const peak=pts.reduce((a,b)=>b.v>a.v?b:a,pts[0]);
+ const mx=Math.max(...yrRows.map(r=>Math.abs(r.ch||0)),1);
+ /* windows */
+ const sp=shortP[id]||{};
+ const wins=[['10 min',sp.m10],['15 min',sp.m15],['30 min',sp.m30],['1 hour',sp.h1??c.h1],['4 hours',sp.h4],['24 hours',c.d1],['1 week',c.d7],['1 month',c.d30],['1 year',c.y1],
+  ['All time (from first data)',pts.length>1?(c.cap/pts[0].v-1)*100:null],['From all-time high',c.ath?(c.price/c.ath-1)*100:null]];
+ box.innerHTML=`<h2><img src="${c.img}" width="20" style="vertical-align:middle"> ${c.name} (${c.sym}) — market cap ${fmt(c.cap)} <span class="tiny">rank #${c.rank} · supply ${Math.round(sup).toLocaleString()}</span></h2>
+ <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-start">
+ <div><b>Change by window</b><table style="width:auto">${wins.map(w=>`<tr><td class="l">${w[0]}</td><td>${pc(w[1])}</td><td class="tiny">${w[1]!=null?fmt(c.cap/(1+w[1]/100))+' → '+fmt(c.cap):''}</td></tr>`).join('')}</table>
+ <div class="tiny">Highest month-end: ${fmt(peak.v)} (${new Date(peak.t).toISOString().slice(0,7)})${peak.est?' <span class="est">est.</span>':''}</div></div>
+ <div><b>Year by year</b> <span class="tiny">(value at year end; this year = now)</span><table style="width:auto"><tr><th class="l">Year</th><th>Market cap</th><th>vs year before</th><th></th></tr>
+ ${yrRows.map(r=>`<tr><td class="l ${r.p.est?'est':''}">${r.y}${r.p.est?' est.':''}</td><td class="${r.p.est?'est':''}">${fmt(r.p.v)}</td><td>${pc(r.ch)}</td><td style="text-align:left">${r.ch==null?'':`<span class="bar" style="width:${Math.round(Math.abs(r.ch)/mx*120)}px;background:${r.ch>=0?'var(--up)':'var(--dn)'}"></span>`}</td></tr>`).join('')}</table></div>
+ <div style="flex:1;min-width:360px"><b>Market cap over time</b> <span class="tiny">(log scale, monthly)</span>${chart(pts)}</div></div>
+ ${mon?'':'<div class="tiny">Binance has no candles for this coin, so only the last 12 months are shown.</div>'}`}
+function chart(p){if(p.length<2)return '<div class="tiny">not enough data</div>';const W=560,H=230,L=58,B=22,lv=p.map(x=>Math.log10(Math.max(x.v,1))),lo=Math.floor(Math.min(...lv)*4)/4,hi=Math.ceil(Math.max(...lv)*4)/4||lo+1,t0=p[0].t,t1=p[p.length-1].t;
+ const X=t=>L+(t-t0)/(t1-t0||1)*(W-L-8),Y=v=>8+(hi-Math.log10(Math.max(v,1)))/(hi-lo||1)*(H-B-8);
+ let g='';for(let e=Math.ceil(lo);e<=hi;e++)g+=`<line x1="${L}" x2="${W-8}" y1="${Y(10**e)}" y2="${Y(10**e)}" stroke="#1f2938"/><text x="4" y="${Y(10**e)+4}">${fmt(10**e)}</text>`;
+ const y0=new Date(t0).getUTCFullYear(),y1=new Date(t1).getUTCFullYear();for(let y=y0+1;y<=y1;y++){const t=Date.UTC(y,0,1);g+=`<line x1="${X(t)}" x2="${X(t)}" y1="8" y2="${H-B}" stroke="#1a2230"/><text x="${X(t)-12}" y="${H-6}">${y}</text>`}
+ let path='';p.forEach((x,i)=>path+=(i?'L':'M')+X(x.t).toFixed(1)+','+Y(x.v).toFixed(1));
+ const firstReal=p.findIndex(x=>!x.est);
+ return `<svg viewBox="0 0 ${W} ${H}" width="100%">${g}<path d="${path}" fill="none" stroke="#f59e0b" stroke-width="1.6"/>${firstReal>0?`<path d="${p.slice(firstReal-1).map((x,i)=>(i?'L':'M')+X(x.t).toFixed(1)+','+Y(x.v).toFixed(1)).join('')}" fill="none" stroke="#38bdf8" stroke-width="2"/>`:''}</svg><div class="tiny"><span style="color:#38bdf8">blue</span> = real market cap · <span class="est">amber</span> = estimate</div>`}
+
+$('#q').oninput=paint;$('#nostable').onchange=paint;$('#n').onchange=loadCoins;$('#rf').onclick=()=>{loadGlobal();loadCoins()};
+loadGlobal();loadCoins();setInterval(()=>{if(!document.hidden){loadGlobal();loadCoins()}},120000);
+</script></body></html>

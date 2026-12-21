@@ -1352,6 +1352,7 @@ button:focus-visible,select:focus-visible,input:focus-visible,.apptab:focus-visi
     <a href="OCC_Kit_Futures.html" target="_blank" rel="noopener" title="Futures kit: long and short signals with stop, size and liquidation" style="color:#f0b90b;border:1px solid #2b3445;border-radius:8px;padding:4px 9px;font:600 12px system-ui;text-decoration:none;white-space:nowrap">⚡ Futures</a>
     <a href="OCC_Kit_CoinM_Grid.html" target="_blank" rel="noopener" title="Coin-M and grid bot kit" style="color:#a78bfa;border:1px solid #2b3445;border-radius:8px;padding:4px 9px;font:600 12px system-ui;text-decoration:none;white-space:nowrap">🪙 Coin-M · Grid</a>
     <a href="Liquidation_Tool.html" target="_blank" rel="noopener" title="Liquidation levels: direction now, wick risk, today's expected high/low" style="color:#ef4444;border:1px solid #2b3445;border-radius:8px;padding:4px 9px;font:600 12px system-ui;text-decoration:none;white-space:nowrap">💥 Liquidations</a>
+    <a href="OCC_Market_Cap.html" target="_blank" rel="noopener" title="Market cap of every coin: 10 min to all time, year by year" style="color:#38bdf8;border:1px solid #2b3445;border-radius:8px;padding:4px 9px;font:600 12px system-ui;text-decoration:none;white-space:nowrap">💰 Market cap</a>
     <a href="ETF_Flows.html" target="_blank" rel="noopener" title="US spot BTC and ETH ETF flows and holdings" style="color:#22c55e;border:1px solid #2b3445;border-radius:8px;padding:4px 9px;font:600 12px system-ui;text-decoration:none;white-space:nowrap">💵 ETF flows</a>
     <a href="alt_btc_swap_planner.html" target="_blank" rel="noopener" title="Coin Swap Planner: any coin to any coin, vs USDT today, swap of the day" style="color:#58a6ff;border:1px solid #2b3445;border-radius:8px;padding:4px 9px;font:600 12px system-ui;text-decoration:none;white-space:nowrap">🔁 Swap</a>
     <a href="OCC_Pattern_Scanner.html" target="_blank" rel="noopener" title="Pattern Scanner: top 100 coins on 9 timeframes, direction and chart patterns, signals only from the pairs that passed the replay" style="color:#f7b500;border:1px solid #2b3445;border-radius:8px;padding:4px 9px;font:600 12px system-ui;text-decoration:none;white-space:nowrap">🔎 Pattern scanner</a>
@@ -1823,7 +1824,7 @@ window.__noExpire=function(){ try{ return localStorage.getItem('occ_no_expire')!
   var BYB_IV = { '1m': '1', '3m': '3', '5m': '5', '15m': '15', '30m': '30', '1h': '60', '2h': '120', '4h': '240', '6h': '360', '12h': '720', '1d': 'D', '1w': 'W', '1M': 'M' };
   var OKX_IV = { '1m': '1m', '3m': '3m', '5m': '5m', '15m': '15m', '30m': '30m', '1h': '1H', '2h': '2H', '4h': '4H', '6h': '6Hutc', '12h': '12Hutc', '1d': '1Dutc', '1w': '1Wutc', '1M': '1Mutc' };
   var AGG = { '8h': ['4h', 2], '3d': ['1d', 3] };          /* intervals neither venue offers: built from smaller candles */
-  var V = { ready: false, building: null, at: 0, spot: null, extra: {}, rows24: [], err: null, NAME: NAME };
+  var V = { side: {}, ready: false, building: null, at: 0, spot: null, extra: {}, rows24: [], err: null, NAME: NAME };
   window.__occVenue = V;
   var sticky = {}; try { sticky = JSON.parse(localStorage.getItem(LS_MAP) || '{}') || {}; } catch (e) { sticky = {}; }
   /* The last universe is kept in this browser. Pages build their coin lists the moment they open,
@@ -1833,7 +1834,7 @@ window.__noExpire=function(){ try{ return localStorage.getItem('occ_no_expire')!
   var LS_CACHE = 'occ_venue_cache';
   try {
     var cc = JSON.parse(localStorage.getItem(LS_CACHE) || 'null');
-    if (cc && cc.extra && cc.rows24 && Date.now() - cc.at < 24 * 36e5) { V.extra = cc.extra; V.rows24 = cc.rows24; V.ready = true; V.at = 0; }
+    if (cc && cc.extra && cc.rows24 && Date.now() - cc.at < 24 * 36e5) { V.extra = cc.extra; V.rows24 = cc.rows24; V.side = cc.side || {}; V.ready = true; V.at = 0; }
   } catch (e) {}
   function saveSticky() { try { localStorage.setItem(LS_MAP, JSON.stringify(sticky)); } catch (e) {} }
 
@@ -1871,7 +1872,7 @@ window.__noExpire=function(){ try{ return localStorage.getItem('occ_no_expire')!
       if (Array.isArray(spotList) && spotList.length) V.spot = new Set(spotList.map(function (x) { return x.symbol; }));
       if (!V.spot) throw new Error('spot list unavailable');
       var spotBases = new Set(); V.spot.forEach(function (s) { if (/USDT$/.test(s)) spotBases.add(s.slice(0, -4)); });
-      var cand = {};                                          /* sym → {byb, okx, bnf} */
+      var side = {}; var cand = {};                                          /* sym → {byb, okx, bnf} */
       function add(sym, v, info) { var b = sym.slice(0, -4); if (V.spot.has(sym) || spotBases.has(base1000(b))) return; (cand[sym] = cand[sym] || {})[v] = info; }
       var bt = {}; ((bybT && bybT.result && bybT.result.list) || []).forEach(function (t) { bt[t.symbol] = t; });
       ((bybI && bybI.result && bybI.result.list) || []).forEach(function (x) {
@@ -1887,7 +1888,9 @@ window.__noExpire=function(){ try{ return localStorage.getItem('occ_no_expire')!
         add(sym, 'okx', { id: x.instId, ct: ct, t: { last: last, open: +t.open24h, high: +t.high24h, low: +t.low24h, vol: +t.volCcy24h, qv: +t.volCcy24h * last, bid: +t.bidPx, ask: +t.askPx } });
       });
       ((bnfI && bnfI.symbols) || []).forEach(function (x) {
-        if (x.status !== 'TRADING' || x.quoteAsset !== 'USDT' || x.contractType !== 'PERPETUAL' || x.underlyingType !== 'COIN') return;
+        if (x.status !== 'TRADING' || x.quoteAsset !== 'USDT' || !/PERPETUAL$/.test(x.contractType)) return;
+        /* 2026-12-15: commodities (XAG, XAU…) are kept out of scanners but answered from futures when a page asks for them by name */
+        if (x.underlyingType !== 'COIN' || x.contractType !== 'PERPETUAL') { if (!V.spot.has(x.symbol)) side[x.symbol] = { sym: x.symbol, v: 'bnf', id: x.symbol, ct: 1, t: null, venue: NAME.bnf }; return; }
         add(x.symbol, 'bnf', { id: x.symbol, t: null });
       });
       var extra = {};
@@ -1903,10 +1906,10 @@ window.__noExpire=function(){ try{ return localStorage.getItem('occ_no_expire')!
       var needBnf = Object.keys(extra).some(function (s) { return extra[s].v === 'bnf'; });
       return (needBnf ? getJ('https://fapi.binance.com/fapi/v1/ticker/24hr', 40000).catch(function () { return []; }) : Promise.resolve([])).then(function (fl) {
         (Array.isArray(fl) ? fl : []).forEach(function (t) { var e = extra[t.symbol]; if (e && e.v === 'bnf') e.t = { last: +t.lastPrice, open: +t.openPrice, high: +t.highPrice, low: +t.lowPrice, vol: +t.volume, qv: +t.quoteVolume, bid: +t.lastPrice, ask: +t.lastPrice }; });
-        V.extra = extra;
+        V.extra = extra; V.side = side;
         V.rows24 = Object.keys(extra).filter(function (s) { return extra[s].t && extra[s].t.last > 0; }).map(function (s) { return row24(s, extra[s].t, extra[s].venue); });
         V.ready = true; V.err = null; V.building = null;
-        try { localStorage.setItem(LS_CACHE, JSON.stringify({ at: Date.now(), extra: extra, rows24: V.rows24 })); } catch (e) {}
+        try { localStorage.setItem(LS_CACHE, JSON.stringify({ at: Date.now(), extra: extra, rows24: V.rows24, side: side })); } catch (e) {}
         /* a venue list that did not arrive: try again in a minute rather than in five */
         V.at = (!bybT || !okxT || !bnfI) ? Date.now() - REBUILD + 60000 : Date.now();
         return V;
@@ -2049,7 +2052,7 @@ window.__noExpire=function(){ try{ return localStorage.getItem('occ_no_expire')!
   window.fetch = function (input, init) {
     var url;
     try { url = new URL(typeof input === 'string' ? input : (input && input.url), location.href); } catch (e) { return pf(input, init); }
-    if (url.host !== SPOT || url.pathname.indexOf('/api/v3/') !== 0) return pf(input, init);
+    if ((url.host !== SPOT && url.host !== 'data-api.binance.vision') || url.pathname.indexOf('/api/v3/') !== 0) return pf(input, init);
     var ep = url.pathname.slice(8), sym = url.searchParams.get('symbol');
     /* bulk lists: pass through, then append the extra coins */
     if (!sym && !url.searchParams.has('symbols') && (ep === 'ticker/24hr' || ep === 'ticker/price' || ep === 'ticker/bookTicker')) {
@@ -2067,9 +2070,10 @@ window.__noExpire=function(){ try{ return localStorage.getItem('occ_no_expire')!
     if (!sym) return pf(input, init);
     /* one coin: spot if spot lists it, otherwise the coin's venue */
     return ensure().then(function () {
-      if (!V.extra[sym] || (V.spot && V.spot.has(sym))) return pf(input, init);
-      return answer(V.extra[sym], ep, url.searchParams).then(function (body) { return jsonRes(body); },
-        function (e) { if (!(e && (e.status === 418 || e.status === 429))) console.error('[venue]', sym, ep, e); return bad(V.extra[sym].venue + ': ' + String(e && e.message || e)); });
+      var ex = V.extra[sym] || (V.side && V.side[sym]);
+      if (!ex || (V.spot && V.spot.has(sym))) return pf(input, init);
+      return answer(ex, ep, url.searchParams).then(function (body) { return jsonRes(body); },
+        function (e) { if (!(e && (e.status === 418 || e.status === 429))) console.error('[venue]', sym, ep, e); return bad(ex.venue + ': ' + String(e && e.message || e)); });
     });
   };
   V.venueOf = function (sym) { var e = V.extra[sym]; return e ? e.venue : (V.spot && V.spot.has(sym) ? 'Binance spot' : null); };

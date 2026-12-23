@@ -5,7 +5,7 @@
 <style>
 :root{--bg:#0b0f16;--card:#121823;--line:#232c3b;--tx:#e6edf6;--mu:#8a97ab;--up:#22c55e;--dn:#ef4444;--ac:#38bdf8}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px/1.45 system-ui,-apple-system,Segoe UI,sans-serif}
-header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:#0b0f16f0;z-index:5;flex-wrap:wrap}
+header{display:flex;align-items:center;gap:12px;padding:10px 16px;border-bottom:1px solid var(--line);position:sticky;top:0;background:var(--bg);z-index:5;flex-wrap:wrap}
 header img{width:30px;height:30px}header b{font-size:17px}header nav{margin-left:auto;display:flex;gap:8px;flex-wrap:wrap}
 header nav a{color:var(--mu);text-decoration:none;border:1px solid var(--line);border-radius:8px;padding:4px 9px;font-size:12px}
 main{padding:14px 16px;max-width:1500px;margin:auto}
@@ -16,12 +16,14 @@ main{padding:14px 16px;max-width:1500px;margin:auto}
 .ctl input,.ctl select,.ctl button{background:#0f141d;color:var(--tx);border:1px solid var(--line);border-radius:8px;padding:5px 9px;font:inherit}
 .ctl button{cursor:pointer}.ctl button.on{border-color:var(--ac);color:var(--ac)}
 table{border-collapse:collapse;width:100%}th,td{padding:5px 7px;text-align:right;white-space:nowrap;border-bottom:1px solid #1a2230}
-th{color:var(--mu);font-weight:600;font-size:12px;cursor:pointer;position:sticky;top:52px;background:var(--card)}
+th{color:var(--mu);font-weight:600;font-size:12px;cursor:pointer;background:var(--card)}#tb th{position:sticky;top:0;z-index:2;box-shadow:0 1px 0 var(--line)}#det{scroll-margin-top:70px}
 td.l,th.l{text-align:left}tr.row{cursor:pointer}tr.row:hover{background:#17202e}tr.sel{background:#1a2638}
 .up{color:var(--up)}.dn{color:var(--dn)}.mu{color:var(--mu)}.tiny{font-size:11px;color:var(--mu)}
 .wrap{overflow:auto;max-height:72vh}
 #det h2{margin:0 0 4px;font-size:18px}svg text{fill:var(--mu);font-size:11px}
 .est{color:#f59e0b}.bar{display:inline-block;height:8px;border-radius:2px;vertical-align:middle}
+@media(max-width:760px){header{position:static}#det{scroll-margin-top:8px}}
+.mon td,.mon th{text-align:center;cursor:default;border:1px solid var(--bg)}.mon td.l,.mon th.l{text-align:left}.mon td span{font-size:11px}.mon .val{color:#c3cddb}
 </style></head><body>
 <header><img src="market_cap_logo.svg" alt=""><b>OCC Market Cap</b><span class="tiny">every coin's market value, from 10 minutes to all time</span>
 <nav><a href="OCC_Toolkit_Power_v4.html">OCC Toolkit ↗</a><a href="OCC_Kit_Spot.html">Spot kit</a><a href="OCC_Kit_Futures.html">Futures kit</a><a href="Liquidation_Tool.html">Liquidations</a><a href="ETF_Flows.html">ETF flows</a></nav></header>
@@ -62,21 +64,24 @@ async function loadGlobal(){try{const g=(await jget(CG+'/global')).data;
 
 async function loadCoins(){const n=+$('#n').value,pages=Math.ceil(n/250)||1,out=[];
  $('#st').textContent='reading market caps…';
+ const sv=cache('mcap_markets');if(!coins.length&&sv){setCoins(sv.d,n);$('#st').textContent='saved figures from '+new Date(sv.at).toLocaleTimeString()+' — reading new ones…'}
  try{for(let p=1;p<=pages;p++){const per=Math.min(250,n);out.push(...await jget(`${CG}/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=${per}&page=${p}&price_change_percentage=1h,24h,7d,30d,1y`))}
   cache('mcap_markets',{at:Date.now(),d:out})}catch(e){const c=cache('mcap_markets');if(c){out.push(...c.d);$('#st').textContent='CoinGecko busy — showing saved copy from '+new Date(c.at).toLocaleTimeString()}else{$('#st').textContent='CoinGecko not reachable: '+e.message;return}}
- coins=out.slice(0,n).map(c=>({id:c.id,sym:c.symbol.toUpperCase(),name:c.name,img:c.image,rank:c.market_cap_rank,cap:c.market_cap,price:c.current_price,supply:c.circulating_supply,
+ setCoins(out,n);const old=$('#st').textContent.startsWith('CoinGecko busy');
+ if(!old)$('#st').textContent=`${coins.length} coins · market caps ${new Date().toLocaleTimeString()} · reading 10 min – 4 h…`;loadShort(old?$('#st').textContent:'')}
+function setCoins(out,n){coins=out.slice(0,n).map(c=>({id:c.id,sym:c.symbol.toUpperCase(),name:c.name,img:c.image,rank:c.market_cap_rank,cap:c.market_cap,price:c.current_price,supply:c.circulating_supply,
   ath:c.ath,athDate:c.ath_date,h1:c.price_change_percentage_1h_in_currency,d1:c.market_cap_change_percentage_24h??c.price_change_percentage_24h_in_currency,
   d7:c.price_change_percentage_7d_in_currency,d30:c.price_change_percentage_30d_in_currency,y1:c.price_change_percentage_1y_in_currency,stable:STABLE.has(c.symbol.toLowerCase())}));
- paint();$('#st').textContent=`${coins.length} coins · market caps ${new Date().toLocaleTimeString()} · reading 10 min – 4 h…`;loadShort()}
+ paint()}
 
 /* 10m-4h: Binance 5-minute candles; spot first, futures for coins spot doesn't list */
 async function k5(sym){for(const u of[`https://data-api.binance.vision/api/v3/klines?symbol=${sym}USDT&interval=5m&limit=49`,`https://fapi.binance.com/fapi/v1/klines?symbol=${sym}USDT&interval=5m&limit=49`]){
  try{const k=await jget(u,2);if(Array.isArray(k)&&k.length>2)return k}catch(e){if(e.status&&e.status!==400)throw e}}return null}
-async function loadShort(){const list=coins.filter(c=>!c.stable);let i=0,done=0;
+async function loadShort(note=''){const list=coins.filter(c=>!c.stable);let i=0,done=0;
  async function worker(){while(i<list.length){const c=list[i++];try{const k=await k5(c.sym);if(k){const last=+k[k.length-1][4],back=n=>{const r=k[k.length-1-n];return r?(last/+r[4]-1)*100:null};
    shortP[c.id]={m10:back(2),m15:back(3),m30:back(6),h1:back(12),h4:back(48)}}}catch(e){}
   if(++done%10===0){paint();$('#st').textContent=`reading 10 min – 4 h… ${done}/${list.length}`}}}
- await Promise.all([1,2,3,4,5,6].map(worker));paint();$('#st').textContent=`${coins.length} coins · updated ${new Date().toLocaleTimeString()} · refreshes every 2 min`}
+ await Promise.all([1,2,3,4,5,6].map(worker));paint();$('#st').textContent=note||`${coins.length} coins · updated ${new Date().toLocaleTimeString()} · refreshes every 2 min`}
 
 function val(c,k){if(k==='cap'||k==='rank')return c[k];if(['m10','m15','m30','h4'].includes(k))return shortP[c.id]?.[k];if(k==='h1')return shortP[c.id]?.h1??c.h1;return c[k]}
 function paint(){const q=$('#q').value.trim().toLowerCase(),ns=$('#nostable').checked;
@@ -97,8 +102,8 @@ async function detail(id){sel=id;paint();const c=coins.find(x=>x.id===id),box=$(
  const sup=c.supply||(c.cap/c.price),realFrom=real.length?real[0][0]:Infinity;
  const realAt=t=>{let best=null;for(const r of real){if(r[0]<=t)best=r;else break}return best&&t-best[0]<4*864e5?best[1]:null};
  /* monthly series: real where we have it, else price x today's supply */
- const pts=[];(mon||[]).forEach(k=>{const t=+k[6],r=t>=realFrom?realAt(t):null;pts.push({t,v:r??+k[4]*sup,est:r==null})});
- if(!mon&&real.length)real.forEach((r,i)=>{if(i%30===0)pts.push({t:r[0],v:r[1],est:false})});
+ const pts=[];(mon||[]).filter(k=>+k[6]<Date.now()).forEach(k=>{const t=+k[6],r=t>=realFrom?realAt(t):null;pts.push({t,v:r??+k[4]*sup,est:r==null})});
+ if(!mon&&real.length){const m={};real.forEach(r=>{m[new Date(r[0]-1).toISOString().slice(0,7)]=r});const nowM=new Date().toISOString().slice(0,7);Object.keys(m).sort().forEach(k=>{if(k!==nowM)pts.push({t:m[k][0]-1,v:m[k][1],est:false})})};
  pts.push({t:Date.now(),v:c.cap,est:false});
  /* year ends */
  const years={};pts.forEach(p=>{const y=new Date(p.t).getUTCFullYear();years[y]=p});
@@ -117,7 +122,18 @@ async function detail(id){sel=id;paint();const c=coins.find(x=>x.id===id),box=$(
  <div><b>Year by year</b> <span class="tiny">(value at year end; this year = now)</span><table style="width:auto"><tr><th class="l">Year</th><th>Market cap</th><th>vs year before</th><th></th></tr>
  ${yrRows.map(r=>`<tr><td class="l ${r.p.est?'est':''}">${r.y}${r.p.est?' est.':''}</td><td class="${r.p.est?'est':''}">${fmt(r.p.v)}</td><td>${pc(r.ch)}</td><td style="text-align:left">${r.ch==null?'':`<span class="bar" style="width:${Math.round(Math.abs(r.ch)/mx*120)}px;background:${r.ch>=0?'var(--up)':'var(--dn)'}"></span>`}</td></tr>`).join('')}</table></div>
  <div style="flex:1;min-width:360px"><b>Market cap over time</b> <span class="tiny">(log scale, monthly)</span>${chart(pts)}</div></div>
+ ${months(pts)}
  ${mon?'':'<div class="tiny">Binance has no candles for this coin, so only the last 12 months are shown.</div>'}`}
+/* month by month: one row per year, Jan-Dec; each cell = change against the month before + value at month end */
+function months(p){const M=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'],g={},sum=M.map(()=>[]);
+ p.forEach((x,i)=>{const d=new Date(x.t),y=d.getUTCFullYear(),m=d.getUTCMonth(),ch=i?(x.v/p[i-1].v-1)*100:null,live=i===p.length-1;(g[y]=g[y]||{})[m]={v:x.v,est:x.est,ch,live};if(ch!=null&&!live)sum[m].push(ch)});
+ const cell=c=>{if(!c)return '<td></td>';const a=c.ch==null?0:Math.min(.55,.08+Math.abs(c.ch)/60),bg=c.ch==null?'none':c.ch>=0?`rgba(34,197,94,${a})`:`rgba(239,68,68,${a})`;
+  return `<td style="background:${bg}${c.live?';outline:1px solid var(--ac);outline-offset:-1px':''}"><b>${c.ch==null?'–':(c.ch>=0?'+':'')+c.ch.toFixed(1)+'%'}</b><br><span class="${c.est?'est':'val'}">${fmt(c.v)}</span></td>`};
+ return `<div style="margin-top:14px"><b>Month by month</b> <span class="tiny">(top: change from the month before · below: market cap at month end · blue box = this month so far · <span class="est">amber</span> = estimate)</span>
+ <div style="overflow-x:auto"><table class="mon"><tr><th class="l">Year</th>${M.map(m=>`<th>${m}</th>`).join('')}</tr>
+ ${Object.keys(g).sort((a,b)=>b-a).map(y=>`<tr><td class="l"><b>${y}</b></td>${M.map((_,m)=>cell(g[y][m])).join('')}</tr>`).join('')}
+ <tr><td class="l tiny">Average</td>${sum.map(a=>`<td>${a.length?pc(a.reduce((x,y)=>x+y,0)/a.length):''}</td>`).join('')}</tr>
+ <tr><td class="l tiny">Months up</td>${sum.map(a=>`<td class="tiny">${a.length?a.filter(x=>x>0).length+' of '+a.length:''}</td>`).join('')}</tr></table></div></div>`}
 function chart(p){if(p.length<2)return '<div class="tiny">not enough data</div>';const W=560,H=230,L=58,B=22,lv=p.map(x=>Math.log10(Math.max(x.v,1))),lo=Math.floor(Math.min(...lv)*4)/4,hi=Math.ceil(Math.max(...lv)*4)/4||lo+1,t0=p[0].t,t1=p[p.length-1].t;
  const X=t=>L+(t-t0)/(t1-t0||1)*(W-L-8),Y=v=>8+(hi-Math.log10(Math.max(v,1)))/(hi-lo||1)*(H-B-8);
  let g='';for(let e=Math.ceil(lo);e<=hi;e++)g+=`<line x1="${L}" x2="${W-8}" y1="${Y(10**e)}" y2="${Y(10**e)}" stroke="#1f2938"/><text x="4" y="${Y(10**e)+4}">${fmt(10**e)}</text>`;

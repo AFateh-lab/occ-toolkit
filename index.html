@@ -6736,13 +6736,13 @@ function paperSwitch(sym, tf, dir, price, opt, tagOverride){
   if (dir){
     const margin = (typeof entryMargin === 'function' && entryMargin() > 0) ? entryMargin() : opt.margin;
   const lev = (typeof entryLev === 'function' && entryLev() > 0) ? entryLev() : opt.lev;
-  const notional = margin * lev, fee = notional * AU_TFEE();
+  const fit = window.stopFit(margin * lev, lev, opt.sl, tag), notional = fit.notional, fee = notional * AU_TFEE();
     /* the account-wide gate; the close above still stands, only the new leg is refused */
     const rWhy = (typeof riskRefuse === 'function') ? riskRefuse(t, (window.__paperBal ? window.__paperBal() : 0) + closedPnl, dir, notional, sym, undefined, tag) : null;   /* named, so ★ My list only applies (2026-10-25: OCC cross opened ORDER, STEEM, STRK) */
     if (rWhy){ trPut(t); return { closedPnl, opened: null, riskRefused: rWhy }; }
-    opened = { id: Date.now() + Math.random(), sym, dir, entry: price, margin, lev, notional,
+    opened = { id: Date.now() + Math.random(), sym, dir, entry: price, margin: notional / lev, lev, notional,
       liq: liqOf(price, dir, lev), openedAt: Date.now(), fee, how: 'MARKET', src: tag, placedAt: Date.now(),
-      sl: (pct => dir === 'LONG' ? price * (1 - pct / 100) : price * (1 + pct / 100))(riskStopPct(notional, lev, opt.sl)),   /* risk per trade */
+      sl: (pct => dir === 'LONG' ? price * (1 - pct / 100) : price * (1 + pct / 100))(fit.stopPct),   /* the stop sets the size, see stopFit */
       tp: opt.tp ? (dir === 'LONG' ? price * (1 + opt.tp / 100) : price * (1 - opt.tp / 100)) : null,
       tpl: auMakeLadder(price, dir) };
     t.open.unshift(opened);
@@ -7743,9 +7743,9 @@ function paperOpenTimed(sym, dir, price, opt, tag, closeAt){
      5 years, 6 verified bots, 16 coins: longs with the trend +0.55%/trade (t 7.6), shorts with the trend +0.10% (t 1.3) —
      the same stop risk for a fifth of the return. Hedges keep full size (they must match the leg they protect). */
   if (dir === 'SHORT' && typeof shortHalf === 'function' && shortHalf(tag)) sizeMult *= 0.5;
-  const margin = ((typeof entryMargin === 'function' && entryMargin() > 0) ? entryMargin() : opt.margin) * sizeMult;
   const lev = (typeof entryLev === 'function' && entryLev() > 0) ? entryLev() : opt.lev;
-  const notional = margin * lev, fee = notional * AU_TFEE();
+  const fit = window.stopFit(((typeof entryMargin === 'function' && entryMargin() > 0) ? entryMargin() : opt.margin) * lev, lev, opt.sl, tag, sizeMult);
+  const notional = fit.notional, margin = notional / lev, fee = notional * AU_TFEE();
   /* the account-wide gate — see riskRefuse */
   if (typeof riskRefuse === 'function' && riskRefuse(t, window.__paperBal ? window.__paperBal() : 0, dir, notional, sym, undefined, tag)){
     if (t.closed.length && t.closed[0].how === 'FLIPPED') trPut(t);   /* keep a flip that already happened */
@@ -7754,7 +7754,7 @@ function paperOpenTimed(sym, dir, price, opt, tag, closeAt){
   /* a stop beyond the liquidation price never fires — liquidation takes the whole margin first. SUI
      opened with a 30% stop at 5× (liquidation 19.7% away), 2026-09-25 23:38. Every stop here is now
      held inside liquidation, the same rule the robot's own orders already used (auSafeSl). */
-  const slPct = riskStopPct(notional, lev, opt.sl);   /* sized from the risk per trade — see riskStopPct */
+  const slPct = fit.stopPct;   /* the stop sets the size, see stopFit */
   const slPx = slPct ? (dir === 'LONG' ? price * (1 - slPct / 100) : price * (1 + slPct / 100)) : null;
   const noSl = !!(window.__noStop && window.__noStop());   /* stop-loss switch OFF: the position comes without a stop */
   t.open.unshift({ id: Date.now() + Math.random(), sym, dir, entry: price, margin, lev, notional,
@@ -16842,7 +16842,31 @@ function riskStopPct(notional, lev, enginePct){
   if (enginePct > 0) p = Math.min(p, enginePct);
   const cap = (typeof riskCfg !== 'undefined' && riskCfg && riskCfg.maxRiskPct > 0) ? riskCfg.maxRiskPct : 4;
   const liqPct = (1 / Math.max(1, lev || 1) - 0.004) * 100;   /* the same clamp as auSafeSl: inside 60% of the way to liquidation */
-  return Math.max(0.2, Math.min(p, cap, liqPct * 0.6));
+  return Math.min(Math.max(1, Math.min(p, cap)), liqPct * 0.6);   /* never tighter than 1% (2026-12-28): 0.2% stops were hit by ordinary price noise */
+}
+/* STOP FIRST, SIZE SECOND (2026-12-28, "the tools keep loses"). The size used to be fixed first ($10,000 x 10) and the stop then
+   squeezed until it cost the risk per trade: $100 on $100,000 is 0.1%, so stops sat 0.2% from the entry. In the paper record
+   (441 positions, 11 Nov - 28 Dec) the $100,000 positions lost $26,048 of the $33,550 total. Now the stop distance comes from
+   the engine (1% at least, 1.5% when it gives none) and the size follows: risk per trade / stop distance, never above the
+   margin x leverage set on Paper trade, never above posCap(). Your own orders, hedges and TradingView mirrors are not resized. */
+const POS_CAP_KEY = 'occ_pos_cap';
+function posCap(){ try{ const v = +localStorage.getItem(POS_CAP_KEY); return v > 0 ? v : 25000; }catch(e){ return 25000; } }
+function sizeExempt(tag){ const s = String(tag || ''); return !s || /^manual/i.test(s) || s === 'VIP NOW' || s === 'tv-mirror' || /^occ-hedge\|/.test(s); }
+function stopFit(notional, lev, enginePct, tag, mult){
+  if (window.__skipEqLock || sizeExempt(tag)) return { notional: notional * (mult || 1), stopPct: riskStopPct(notional, lev, enginePct) };
+  const cap = (typeof riskCfg !== 'undefined' && riskCfg && riskCfg.maxRiskPct > 0) ? riskCfg.maxRiskPct : 4, liqPct = (1 / Math.max(1, lev || 1) - 0.004) * 100;
+  const stopPct = Math.min(Math.max(1, Math.min(enginePct > 0 ? enginePct : 1.5, cap)), liqPct * 0.6), b = riskPerTrade();
+  return { stopPct, notional: Math.min(notional, posCap(), b > 0 ? b / stopPct * 100 : Infinity) * (mult || 1) };
+}
+/* the same for an order or a new position that already carries its own stop: a stop closer than 1% is moved out to 1%, then the margin is cut to fit */
+function fitOrder(o, ref){
+  if (!o || window.__skipEqLock || sizeExempt(o.src) || !(ref > 0) || !(o.lev > 0) || !(o.margin > 0) || !o.dir) return false;
+  const L = o.dir === 'LONG', key = +o.sl > 0 ? 'sl' : (+o.slOff > 0 ? 'slOff' : null), d0 = key ? Math.abs(ref - o[key]) / ref * 100 : 0, liqPct = (1 / o.lev - 0.004) * 100;
+  const pct = Math.min(Math.max(1, d0 || 1.5), liqPct * 0.6), b = riskPerTrade(), n0 = o.margin * o.lev; let ch = false;
+  if (key && Math.abs(pct - d0) > 1e-6){ o[key] = L ? ref * (1 - pct / 100) : ref * (1 + pct / 100); ch = true; }
+  const n = Math.min(n0, posCap(), b > 0 ? b / pct * 100 : Infinity);
+  if (n < n0 * 0.999){ o.margin = n / o.lev; if (o.notional != null) o.notional = n; ch = true; }
+  return ch;
 }
 /* One-time tightening of stops on positions opened before the risk-per-trade build (2026-10-25, user decision: keep $100
    and tighten what is open). A stop risking more than riskPerTrade on the remaining size moves to the riskStopPct distance —
@@ -16873,7 +16897,7 @@ window.tightenStops = tightenStops;
 /* a stop at or past liquidation never fires — liquidation takes the margin first */
 function slInsideLiq(dir, sl, liq){ return !(sl > 0 && liq > 0) || (dir === 'LONG' ? sl > liq : sl < liq); }
 /* page-wide: the fill engine, Paper trade, VIP and the self-test live in other scopes */
-Object.assign(window, { riskPerTrade, setRiskPerTrade, riskStopPct, slInsideLiq, __riskStopPct: riskStopPct, __slInsideLiq: slInsideLiq });
+Object.assign(window, { riskPerTrade, setRiskPerTrade, riskStopPct, stopFit, fitOrder, posCap, slInsideLiq, __riskStopPct: riskStopPct, __slInsideLiq: slInsideLiq });
 /* Position mode.
    'merge'    — like an exchange in one-way mode: a new fill on a coin you already
                 hold on the same side is added to that position. The size grows, the
@@ -17139,6 +17163,7 @@ function slSweep(t){
       try{ occEvent('CANCEL', s, od.sym, 'info', 'waiting ' + od.dir + ' ' + String(od.sym).replace('USDT', '') + ' cancelled — ' + why); }catch(e){}
       return false; });
   }catch(e){ console.error('[my list sweep]', e); }
+  (t.pending || []).forEach(od => { if (fitOrder(od, +od.limit)) ch = true; });   /* waiting orders show the size they will really open at */
   (t.open || []).concat(t.pending || []).forEach(p => {
     if (off){ if (p.sl && !p.slKeep && p.src !== 'manual'){ p.slOff = p.sl; p.sl = null; ch = true; } }   /* your own order's stop was typed by you: kept */
     else if (p.slOff != null){ if (!p.sl) p.sl = p.slOff; delete p.slOff; ch = true; }
@@ -17186,6 +17211,7 @@ function feApply(t, sym, bars, span, live, notes) {
         if (notes) notes.push('Not opened: ' + od.dir + ' ' + od.sym.replace('USDT', '') + ' — the price (' + (typeof price === 'function' ? price(px) : px) + ') is already past its ' + ((Lo ? od.tp && od.tp <= px : od.tp && od.tp >= px) ? 'target' : 'stop') + ', so the order was removed');
         return false;
       }
+      if (fitOrder(od, px)) ch = true;   /* the size follows the stop, see stopFit */
       /* one idea, one position — see feMaxPos. Checked here rather than in each
          engine because this is the single point every resting order passes
          through on its way to becoming risk. */
@@ -20452,7 +20478,8 @@ function colOpenNow(r,src,quiet){
   const lev=(typeof entryLev==='function'&&entryLev()>0)?entryLev():(trLev||10);
   const free=trBal(t)-t.open.reduce((a,x)=>a+x.margin,0)-t.pending.reduce((a,x)=>a+x.margin,0);
   if(margin>free)return say('Not entered: '+money(free)+' free, '+money(margin)+' needed');
-  const entry=v.m, notional=margin*lev, fee=notional*TFEE(), tp=(r.tp!=null?r.tp:r.t2);
+  const o={src:src||'VIP NOW',dir,sl:r.sl,lev,margin}; if(window.fitOrder) window.fitOrder(o,v.m);
+  const entry=v.m, notional=o.margin*lev, fee=notional*TFEE(), tp=(r.tp!=null?r.tp:r.t2);
   const rWhy=(typeof riskRefuse==='function')?riskRefuse(t,trBal(t),dir,notional,r.sym,undefined,(src||'VIP NOW')==='VIP NOW'?'manual':src):null;   /* VIP NOW is your click */
   if(rWhy)return say('Not entered: '+rWhy);
   /* data quality: a market entry is only as good as the price it is taken at. A
@@ -20460,8 +20487,8 @@ function colOpenNow(r,src,quiet){
      entered on — the order would be filled at a number the market has left. */
   const pxAge=window.__pxAge?window.__pxAge(r.sym):0;
   if(pxAge>60000)return say('Not entered: the price for '+r.sym.replace('USDT','')+' is '+Math.round(pxAge/1000)+' s old — waiting for a fresh one');
-  t.open.unshift({id:Date.now()+Math.random(),sym:r.sym,dir,entry,margin,lev,notional,
-    liq:trLiq(entry,dir,lev),openedAt:Date.now(),fee,sl:r.sl,tp,how:'MARKET',
+  t.open.unshift({id:Date.now()+Math.random(),sym:r.sym,dir,entry,margin:o.margin,lev,notional,
+    liq:trLiq(entry,dir,lev),openedAt:Date.now(),fee,sl:o.sl,tp,how:'MARKET',
     src:src||'VIP NOW',srcs:r.srcs?[...r.srcs]:undefined,exit:r.exit,fix:r.fixNote,placedAt:Date.now(),
     plan:{passed:r.agree||1,total:r.srcs?r.srcs.length:1,confirmed:(r.agree||0)>1,
           note:'entered at market '+fmt(v.rr,2)+':1 from '+price(entry)}});
@@ -24099,78 +24126,86 @@ function kpiCollapse(rows,tol){
   });
   return out;
 }
-/* ===== FINAL SIGNALS (2026-11-10, "a page similar to Signal AI … so many menus and tools inside a tool … a vote and a
-   confirmation to give the final decision"). One simple page: every running bot's vote on a coin in the last 24 h is
-   counted (the same votes the webhook page uses), and a coin is shown as a CONFIRMED signal only when
-     · enough different bots voted the same way within one hour (votes needed, 3 unless changed here),
-     · more voted for that side than against it,
-     · BTC's 4h trend points the same way (the trend guard's own reading),
-     · the newest vote is fresh (6 h) and there is a live price.
-   A confirmed signal is drawn as one card: side, leverage, entry at the live price, the risk-per-trade stop and the five
-   steps of the cash-target ladder. Nothing is opened from here — the bots and engines trade as before. ===== */
-let fnPx={}, fnAt=0, fnTimer=null, fnBusy=false;
-/* Votes are counted over ONE hour, not 24 (2026-11-14, after the replay of 9 Sep - 10 Nov on 12 coins): most bots run on
-   5-minute candles and vote thousands of times, so over 24 h three votes were nearly always there on both sides and the
-   count filtered nothing (profit factor 0.93 for 2, 3 or 5 votes alike). Within one hour the count means several bots
-   agreeing at the same moment: 1.07 at 3 votes, but it lost in the first month and won in the second - not a proven edge. */
-const FN_NEED_KEY='occ_final_need', FN_WIN_H=1, FN_FRESH_H=1;
-function fnNeed(){ try{ const v=+localStorage.getItem(FN_NEED_KEY); return v>=1&&v<=10?Math.round(v):3; }catch(e){ return 3; } }
+/* ===== FINAL SIGNALS (rebuilt 2026-12-28, "consider all the tools done to filter"). One answer per coin: LONG, SHORT or WAIT.
+   What decides, and why (30 coins 2021-2026 for the OCC signal, 12 coins over the last year for the chart; fees in):
+     · a fresh OCC signal of grade A. Grade B (late flip) and C (re-entry) lost or broke even
+     · BTC's 4h trend the same way. Chart calls against it lost in the test: profit factor 0.79 and 0.62
+     · the Candle chart's own call not the other way. When it says the same side the card reads STRONG (4.41 / 1.33, only 64 signals)
+   What does NOT decide: the other tools' votes and the bots' votes. More of them agreeing did not make signals win more (two or
+   more extra votes: 1.40, then 0.89), so they are shown as background only. The OCC side comes from OCC_Boss.html, read in a
+   hidden frame, so there is one copy of that code. Nothing is opened from here. ===== */
+const FN_OLD=12*60e3;
+let fnTimer=null, fnBusy=false, fnChart={}, fnFrame=null;
 function fnEsc(s){ return String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 function fnP(p){ if(!(p>0)) return '—'; const a=Math.abs(p); return p.toLocaleString('en-US',{maximumFractionDigits:a>=1000?1:a>=1?3:a>=0.01?5:8}); }
 function fnAgo(t){ const m=Math.max(0,Math.round((Date.now()-t)/60e3)); return m<60?m+' min':Math.floor(m/60)+' h '+(m%60)+' min'; }
-function fnTrendDown(){ try{ const s=JSON.parse(localStorage.getItem('occ_trend_guard_state')||'null'); return s&&typeof s.down==='boolean'?s.down:null; }catch(e){ return null; } }
-function fnPrice(sym){ let p=fnPx[sym]; if(!(p>0)){ try{ p=window.__markOf?window.__markOf(sym):null; }catch(e){ p=null; } } return p>0?p:null; }
-function fnSetup(){ let m=1000, lv=5, t=100; try{ const a=localStorage.getItem('occ_entry_margin'); if(a!=null&&+a>0) m=+a; const b=+localStorage.getItem('occ_entry_lev'); if(b>0) lv=b; const c=+localStorage.getItem('occ_cash_tp'); t=c>0?c:0; }catch(e){}
-  const n=m*lv, stopPct=(typeof window.riskStopPct==='function')?window.riskStopPct(n,lv):2, first=Math.min(8,t>0?t/n*100:stopPct), steps=[];
-  for(let i=0;i<5;i++) steps.push(first+(8-first)*i/4);
-  return {margin:m,lev:lv,notional:n,stopPct,steps}; }
-function fnRows(){
-  let G={}; try{ G=window.__voteGroups?window.__voteGroups(FN_WIN_H):{}; }catch(e){ G={}; }
-  const by={}; Object.keys(G).forEach(k=>{ const g=G[k]; (by[g.sym]=by[g.sym]||{})[g.dir]=g; });
-  const need=fnNeed(), down=fnTrendDown(), now=Date.now(); let held={}; try{ const t=(typeof botAcct==='function')?botAcct():{}; (t.open||[]).forEach(p=>{ held[p.sym+'|'+p.dir]=1; }); }catch(e){}
-  return Object.keys(by).map(sym=>{ const L=by[sym].LONG, S=by[sym].SHORT, nl=L?L.voters.length:0, ns=S?S.voters.length:0;
-    const g=nl>=ns?L:S, n=Math.max(nl,ns), against=Math.min(nl,ns), dir=g.dir, px=fnPrice(sym), miss=[];
-    if(nl===ns) miss.push('the bots are split '+nl+' : '+ns);
-    if(n<need) miss.push(n+' of '+need+' votes');
-    if(down===null) miss.push('BTC trend not read yet'); else if((dir==='SHORT')!==down) miss.push('against BTC\'s 4h trend ('+(down?'down':'up')+')');
-    if(now-g.last>FN_FRESH_H*3600e3) miss.push('newest vote is '+fnAgo(g.last)+' old');
-    if(!px) miss.push('no live price');
-    return {sym,dir,n,against,voters:g.voters,last:g.last,px,miss,ok:!miss.length,held:!!held[sym+'|'+dir]}; })
-    .sort((a,b)=>(b.ok-a.ok)||(b.n-a.n)||(b.last-a.last));
+function fnBoss(){ try{ return JSON.parse(localStorage.getItem('occ_boss_rows')||'null'); }catch(e){ return null; } }
+function fnCoins(){ try{ return (myCoinList()||[]).map(x=>String(x).toUpperCase().replace(/USDT$/,'')).slice(0,40); }catch(e){ return []; } }
+function fnVotes(){ const by={}; try{ const G=window.__voteGroups?window.__voteGroups(1):{}; Object.keys(G).forEach(k=>{ const g=G[k]; (by[g.sym.replace('USDT','')]=by[g.sym.replace('USDT','')]||{})[g.dir]=g.voters.length; }); }catch(e){} return by; }
+function fnDecide(b,D,at,btc){   /* pure: the same inputs always give the same answer */
+  const s=b.sig, side=b.side, miss=[], old=Date.now()-at>FN_OLD, chart=D?(D.dir==='LONG'?1:D.dir==='SHORT'?-1:0):null;
+  if(!s) return {call:'WAIT',miss:['no OCC signal is open']};
+  if(b.occ!=='A') miss.push(b.occ==='B'?'late signal (grade B)':'re-entry (grade C)');
+  if(!b.fresh) miss.push(s.hit?'first target already hit, too late to enter':'entry has passed');
+  if(btc!==side) miss.push("against BTC's 4h trend");
+  if(chart===null) miss.push('chart not read yet'); else if(chart===-side) miss.push('the chart says '+D.dir);
+  if(old) miss.push('reading is '+fnAgo(at)+' old');
+  return miss.length?{call:'WAIT',lean:side,miss}:{call:side>0?'LONG':'SHORT',strong:chart===side,miss};
 }
-function fnCard(r,S){
-  const L=r.dir==='LONG', sg=L?1:-1, e=r.px, sl=e*(1-sg*S.stopPct/100), tps=S.steps.map(p=>e*(1+sg*p/100)), nm=r.sym.replace('USDT','');
-  const risk=S.notional*S.stopPct/100, full=S.steps.reduce((a,p)=>a+S.notional/5*p/100,0);
-  const txt='#Signal #'+nm+'/USDT '+(L?'Long':'Short')+' Lev x'+S.lev+'\nEntry: '+fnP(e)+' - Stop Loss: '+fnP(sl)+'\nTargets: '+tps.map(fnP).join(' - ')+'\nVotes: '+r.n+(r.against?' for, '+r.against+' against':'');
-  return `<div class="cmdcard" style="border-left:4px solid ${L?'var(--long)':'var(--short)'};margin:0">
-    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><span><b style="font-size:16px">${fnEsc(nm)}/USDT</b> <b style="color:${L?'var(--long)':'var(--short)'}">${L?'Long':'Short'}</b> <span class="dim">Lev x${S.lev}</span></span><b style="color:var(--long)">✔ CONFIRMED</b></div>
-    <div style="display:flex;justify-content:space-between;gap:8px;margin-top:6px"><span>Entry <b>${fnP(e)}</b></span><span>Stop loss <b style="color:var(--short)">${fnP(sl)}</b></span></div>
-    <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin-top:8px">${tps.map((p,i)=>`<div style="font-size:11px;text-align:center;padding:4px 2px;border:1px solid var(--line);border-radius:6px"><span class="dim">T${i+1}</span><br>${fnP(p)}</div>`).join('')}</div>
-    <div class="dim" style="margin-top:8px;font-size:12px"><b>${r.n} votes</b>${r.against?' · '+r.against+' against':''} · newest ${fnAgo(r.last)} ago<br>${fnEsc(r.voters.join(' · '))}</div>
-    <div class="dim" style="margin-top:6px;font-size:12px">A stop costs about $${Math.round(risk)}; all five targets earn about $${Math.round(full)}.${r.held?' <b>Already open in Paper trade.</b>':''}</div>
-    <div style="margin-top:8px;text-align:right"><button class="mini" data-fncopy="${fnEsc(txt)}">Copy</button></div></div>`;
-}
-function fnView(){
-  const rows=fnRows(), S=fnSetup(), ok=rows.filter(r=>r.ok), wait=rows.filter(r=>!r.ok), down=fnTrendDown(), need=fnNeed();
-  return `<div class="cmdcard"><h3>🗳 Final signals <span class="dim" style="font-weight:400;font-size:12px">· one page · the bots vote, the checks confirm</span></h3>
-    <div class="cmdsub">A coin appears as a signal only when <b>${need}</b> or more different bots voted the same way within the last hour, more voted for than against, and BTC's 4h trend agrees.
-      BTC 4h trend: <b style="color:${down===null?'var(--dim)':down?'var(--short)':'var(--long)'}">${down===null?'not read yet':down?'DOWN — shorts only':'UP — longs only'}</b> · prices ${fnAt?'updated '+new Date(fnAt).toLocaleTimeString():'loading…'}
-      · Votes needed <select data-fnneed style="font:inherit">${[1,2,3,4,5,6].map(v=>`<option value="${v}"${v===need?' selected':''}>${v}</option>`).join('')}</select></div>
-    <div class="cmdsub" style="margin-top:6px">Paper research only. A confirmed signal is the bots agreeing, not a guarantee — about half of signals lose, which is why each one carries a stop. Nothing is opened from this page.</div></div>
-  <div class="cmdcard"><h3>Confirmed now <span class="dim">(${ok.length})</span></h3>
-    ${ok.length?`<div style="display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(290px,1fr))">${ok.map(r=>fnCard(r,S)).join('')}</div>`:'<div class="cmdsub">No confirmed signal right now. Votes arrive when a bot\'s candle closes; the list below shows what is still missing for each coin.</div>'}</div>
-  <div class="cmdcard"><h3>Waiting for confirmation <span class="dim">(${wait.length})</span></h3>
-    ${wait.length?`<div class="wrap"><table><thead><tr><th style="text-align:left">Coin</th><th style="text-align:left">Side</th><th>Votes</th><th style="text-align:left">Still missing</th><th style="text-align:left">Who voted</th></tr></thead><tbody>${wait.slice(0,60).map(r=>`<tr><td><b>${fnEsc(r.sym.replace('USDT',''))}</b></td><td style="color:${r.dir==='LONG'?'var(--long)':'var(--short)'}">${r.dir==='LONG'?'Long':'Short'}</td><td style="text-align:center">${r.n}${r.against?' / '+r.against+' against':''}</td><td>${fnEsc(r.miss.join(' · '))}</td><td class="dim">${fnEsc(r.voters.join(' · '))}</td></tr>`).join('')}</tbody></table></div>`:'<div class="cmdsub">No votes in the last hour. Votes come from the bots that are switched on (Library → Bots).</div>'}</div>`;
-}
-async function fnLoad(){
-  if(fnBusy) return; fnBusy=true;
-  try{ const r=await fetch('https://data-api.binance.vision/api/v3/ticker/price'); if(r.ok){ const j=await r.json(), m={}; (j||[]).forEach(x=>{ if(/USDT$/.test(x.symbol)) m[x.symbol]=+x.price; }); if(Object.keys(m).length){ fnPx=m; fnAt=Date.now(); } } }catch(e){}
-  fnBusy=false;
-  if(mode==='final'){ const a=document.activeElement; if(!(a&&a.matches&&a.matches('[data-fnneed]'))) $('view').innerHTML=fnView(); }
-}
-function fnStart(){ fnLoad(); if(!fnTimer) fnTimer=setInterval(()=>{ if(mode==='final'&&!document.hidden) fnLoad(); },30000); }
-document.addEventListener('change',e=>{ const t=e.target; if(t&&t.matches&&t.matches('[data-fnneed]')){ try{ localStorage.setItem(FN_NEED_KEY,String(+t.value||3)); }catch(x){} if(mode==='final') $('view').innerHTML=fnView(); } });
-document.addEventListener('click',e=>{ const t=e.target; if(t&&t.dataset&&t.dataset.fncopy){ try{ navigator.clipboard.writeText(t.dataset.fncopy); t.textContent='Copied'; setTimeout(()=>{ t.textContent='Copy'; },1200); }catch(x){} } });
+function fnRows(){ const B=fnBoss(); if(!B||!Array.isArray(B.rows)) return []; const V=fnVotes(), mine=new Set(fnCoins());
+  return B.rows.filter(b=>!mine.size||mine.has(b.sym)).map(b=>{ const D=fnChart[b.sym]||null, r=fnDecide(b,D,B.at,B.btc); return Object.assign({b,D,votes:V[b.sym]||{}},r); })
+    .sort((a,b)=>((b.call!=='WAIT')-(a.call!=='WAIT'))||((b.strong?1:0)-(a.strong?1:0))||((a.b.sig?a.miss.length:9)-(b.b.sig?b.miss.length:9))||a.b.sym.localeCompare(b.b.sym)); }
+function fnRec(){ const B=fnBoss(), P=B&&B.past||[], A=P.filter(x=>x[0]==='A'); if(!A.length) return null; const w=A.filter(x=>x[1]>0), g=w.reduce((a,x)=>a+x[1],0), l=-A.filter(x=>x[1]<=0).reduce((a,x)=>a+x[1],0);
+  return {n:A.length,win:Math.round(w.length/A.length*100),pf:l>0?g/l:null,from:Math.min.apply(null,A.map(x=>x[2]))}; }
+function fnSide(d){ return d>0?'<b style="color:var(--long)">LONG</b>':d<0?'<b style="color:var(--short)">SHORT</b>':'<span class="dim">–</span>'; }
+function fnTools(b){ return b.J.map(j=>'<span title="'+fnEsc(j[0])+'" style="border:1px solid var(--line);border-radius:6px;padding:2px 6px;font-size:11px;white-space:nowrap">'+fnEsc(j[0])+' '+fnSide(j[1])+'</span>').join(' '); }
+function fnCard(r){ const b=r.b, s=b.sig, L=b.side>0, c=L?'var(--long)':'var(--short)', pct=Math.abs(b.px-s.stop)/b.px*100, risk=riskPerTrade(), n=Math.min(posCap(),risk/pct*100);
+  const txt=b.sym+'/USDT '+r.call+'\nEntry: '+fnP(b.px)+'\nStop: '+fnP(s.stop)+'\nTargets: '+s.tps.map(fnP).join(' - ');
+  return `<div class="cmdcard" style="border-left:5px solid ${c};margin:0">
+    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><b style="font-size:20px">${fnEsc(b.sym)} <span style="color:${c}">${r.call}</span></b><b style="color:${c}">${r.strong?'STRONG':'CONFIRMED'}</b></div>
+    <div style="display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:6px"><span>Price now <b>${fnP(b.px)}</b></span><span>Stop <b style="color:var(--short)">${fnP(s.stop)}</b> (${pct.toFixed(1)}%)</span></div>
+    <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin-top:8px">${s.tps.map((p,i)=>`<div style="font-size:11px;text-align:center;padding:4px 2px;border:1px solid var(--line);border-radius:6px"><span class="dim">T${i+1}</span><br>${fnP(p)}</div>`).join('')}</div>
+    <div style="margin-top:8px;font-size:12px">Position of about <b>$${Math.round(n).toLocaleString()}</b> loses about $${Math.round(n*pct/100)} at the stop.</div>
+    <div class="dim" style="margin-top:6px;font-size:12px">OCC signal opened ${fnAgo(s.t)} ago · chart ${r.strong?'says '+r.call+' too':'says WAIT'}</div>
+    <div style="margin-top:8px;text-align:right"><button class="mini" data-fncopy="${fnEsc(txt)}">Copy</button></div></div>`; }
+function fnPauseCard(){ if(!window.__engRecs) return ''; let E=[]; try{ E=window.__engRecs(); }catch(e){} const on=window.__engPauseOn(), P=E.filter(x=>x.paused).sort((a,b)=>a.net-b.net), M=v=>(v<0?'−$':'+$')+Math.abs(Math.round(v)).toLocaleString();
+  return `<div class="cmdcard"><h3>Paused engines <span class="dim">(${on?P.length:'off'})</span></h3><div class="cmdsub">An engine that is losing after 5 or more closed paper positions, fees included, opens nothing new. Release starts its count from zero. <button class="mini" data-fnpause="1">${on?'Turn this rule off':'Turn this rule on'}</button></div>
+    ${on&&P.length?`<div class="wrap"><table><thead><tr><th style="text-align:left">Engine</th><th>Closed</th><th>Won</th><th>Net</th><th></th></tr></thead><tbody>${P.map(x=>`<tr><td><b>${fnEsc(x.name)}</b></td><td style="text-align:center">${x.n}</td><td style="text-align:center">${Math.round(x.win/x.n*100)}%</td><td style="text-align:center;color:var(--short)">${M(x.net)}</td><td><button class="mini" data-fnrelease="${fnEsc(x.e)}">Release</button></td></tr>`).join('')}</tbody></table></div>`:''}</div>`; }
+function fnView(){ const B=fnBoss(), rows=fnRows(), ok=rows.filter(r=>r.call!=='WAIT'), wait=rows.filter(r=>r.call==='WAIT'), R=fnRec(), btc=B?B.btc:0;
+  return `<div class="cmdcard"><h3>🗳 Final signals</h3>
+    <div class="cmdsub">One answer per coin. LONG or SHORT appears only when a fresh grade A OCC signal, BTC's 4h trend and the candle chart do not contradict each other. Everything else is WAIT.<br>
+      BTC 4h trend: ${btc>0?'<b style="color:var(--long)">UP, longs only</b>':btc<0?'<b style="color:var(--short)">DOWN, shorts only</b>':'not read yet'} · ${B?'read '+new Date(B.at).toLocaleTimeString():'reading the market…'}</div>
+    ${R?`<div class="cmdsub" style="margin-top:6px">Grade A signals on these coins since ${new Date(R.from).toLocaleDateString()}: <b>${R.n}</b> finished, <b>${R.win}%</b> won, profit factor <b>${R.pf?R.pf.toFixed(2):'–'}</b> (above 1 makes money).</div>`:''}
+    <details class="cmdsub" style="margin-top:6px"><summary style="cursor:pointer">How well has this worked on past prices?</summary>
+      <div style="margin-top:6px">Profit factor above 1 made money, fees included.</div>
+      <table style="margin-top:4px"><tbody>
+        <tr><td>Grade A signals, 30 coins, 2021 to Aug 2024</td><td><b>1.07</b> (2022 alone: 0.79, a loss)</td></tr>
+        <tr><td>Grade A signals, 30 coins, Sep 2024 to now</td><td><b>1.51</b></td></tr>
+        <tr><td>Last 12 months, 12 coins: chart says the same (STRONG)</td><td><b>4.41</b>, then <b>1.33</b> (64 signals)</td></tr>
+        <tr><td>Last 12 months, 12 coins: chart says WAIT (CONFIRMED)</td><td><b>1.79</b>, then <b>1.26</b> (304 signals)</td></tr>
+      </tbody></table>
+      <div style="margin-top:4px">A small lean, not a proven winner: about 4 in 10 signals lose, and a whole year can lose. The other tools' votes and the bots are shown below but not counted, because more agreement did not improve results.</div></details>
+    <div class="cmdsub" style="margin-top:6px">Paper research, not advice. Nothing is opened from this page.</div></div>
+  <div class="cmdcard"><h3>Signals now <span class="dim">(${ok.length})</span></h3>
+    ${ok.length?`<div style="display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(290px,1fr))">${ok.map(fnCard).join('')}</div>`:`<div class="cmdsub">${B?'No coin passes every check right now. That is normal: most of the time the answer is WAIT.':'Reading your coins, about a minute…'}</div>`}</div>
+  <div class="cmdcard"><h3>Wait <span class="dim">(${wait.length})</span></h3>
+    ${wait.length?`<div class="wrap"><table><thead><tr><th style="text-align:left">Coin</th><th style="text-align:left">Why wait</th><th>OCC signal</th><th>Chart</th><th style="text-align:left">Background, not counted</th></tr></thead><tbody>${wait.map(r=>`<tr><td><b>${fnEsc(r.b.sym)}</b></td><td>${fnEsc(r.miss.join(' · '))}</td><td style="text-align:center">${r.b.sig?fnSide(r.b.side)+' '+r.b.occ:'<span class="dim">none</span>'}</td><td style="text-align:center">${r.D?(r.D.dir?fnSide(r.D.dir==='LONG'?1:-1):'<span class="dim">WAIT</span>'):'<span class="dim">…</span>'}</td><td><details><summary style="cursor:pointer" class="dim">${r.b.J.filter(j=>j[1]>0).length} long · ${r.b.J.filter(j=>j[1]<0).length} short${r.votes.LONG||r.votes.SHORT?' · bots '+(r.votes.LONG||0)+' long, '+(r.votes.SHORT||0)+' short':''}</summary><div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px;max-width:420px">${fnTools(r.b)}</div></details></td></tr>`).join('')}</tbody></table></div>`:'<div class="cmdsub">Reading…</div>'}</div>
+  ${fnPauseCard()}`; }
+function fnPaint(){ if(mode!=='final') return; const v=$('view'), open=[...v.querySelectorAll('details')].map(d=>d.open); v.innerHTML=fnView(); if(open.some(Boolean)){ const n=v.querySelectorAll('details'); if(n.length===open.length) n.forEach((d,i)=>{ d.open=open[i]; }); } }
+async function fnLoad(){ if(fnBusy) return; fnBusy=true;
+  try{ const B=fnBoss(), first=(B&&B.rows||[]).filter(b=>b.sig&&b.occ==='A'&&b.fresh).map(b=>b.sym), L=[...new Set(first.concat(fnCoins()))];
+    for(const c of L){ if(mode!=='final'||document.hidden) break; if(fnChart[c]&&Date.now()-fnChart[c].at<10*60e3) continue;
+      const res=await chvReadCoin(c+'USDT'); if(res.length>=2){ fnChart[c]=Object.assign({at:Date.now()},chvDecide(res)); if(first.includes(c)) fnPaint(); } }
+  }catch(e){ console.error('[final signals]',e); } fnBusy=false; fnPaint(); }
+function fnStart(){ const C=fnCoins();
+  if(!fnFrame||fnFrame.dataset.c!==C.join()){ if(fnFrame) fnFrame.remove(); fnFrame=document.createElement('iframe'); fnFrame.title='OCC Boss reader'; fnFrame.dataset.c=C.join(); fnFrame.style.display='none'; fnFrame.src='OCC_Boss.html?embed=1&coins='+C.join(','); document.body.appendChild(fnFrame); }
+  fnLoad(); if(!fnTimer) fnTimer=setInterval(()=>{ if(mode==='final'&&!document.hidden) fnLoad(); else if(mode!=='final'&&fnFrame){ fnFrame.remove(); fnFrame=null; } },30000); }
+window.__fnDecide=fnDecide;
+window.addEventListener('storage',e=>{ if(e.key==='occ_boss_rows') { fnPaint(); fnLoad(); } });
+document.addEventListener('click',e=>{ const t=e.target, d=t&&t.dataset; if(!d) return;
+  if(d.fncopy){ try{ navigator.clipboard.writeText(d.fncopy); t.textContent='Copied'; setTimeout(()=>{ t.textContent='Copy'; },1200); }catch(x){} }
+  else if(d.fnrelease){ window.__engRelease(d.fnrelease); fnPaint(); }
+  else if(d.fnpause){ try{ localStorage.setItem('occ_engpause_on',window.__engPauseOn()?'0':'1'); }catch(x){} fnPaint(); } });
 /* ===== FINAL SIGNALS END ===== */
 function kpiView(){
   const all=kpiLoad();
@@ -27085,6 +27120,7 @@ async function chvReadCoin(sym){ const res = [];
     if (!Array.isArray(raw) || raw.length < 60) continue;
     res.push(chvReadOne(sym, tf, raw.slice(0, -1).map(r => ({ t: r[0], o: +r[1], h: +r[2], l: +r[3], c: +r[4], v: +r[5] }))));   /* closed candles only */
   } return res; }
+window.__chv = { one: chvReadOne, decide: chvDecide, coin: chvReadCoin, tfs: () => CHV_TFS.map(x => [x, HORIZONS[x].interval]) };
 let chvNow = null;   /* the verdict for the coin on the chart */
 async function chvFor(sym){ const res = await chvReadCoin(sym); if (sym === chSym) chvNow = Object.assign({ sym, at: Date.now() }, chvDecide(res)); }
 function chvCur(){ return chvNow && chvNow.sym === chSym ? chvNow : null; }
@@ -30504,9 +30540,12 @@ function regRead(mine){
   if(btcUp!=null)score+=btcUp?1:-1;
   if(stacked!=null)score+=stacked?0.5:-0.5;
 
-  const cls=score<=-1.5?'off':score>=1.5?'on':'mix';
+  let cls=score<=-1.5?'off':score>=1.5?'on':'mix';
+  /* the same BTC 4h trend (20 over 50) that Final signals uses: when it points the other way the honest label is MIXED (2026-12-28) */
+  const e20=chEMA(regK,20), t20=(e20&&a50!=null)?e20[e20.length-1]>a50:null, clash=t20!=null&&((cls==='off'&&t20)||(cls==='on'&&!t20));
+  if(clash)cls='mix';
   const title=cls==='off'?'MARKET IS SHORT':cls==='on'?'MARKET IS LONG':'MARKET IS MIXED';
-  return {cls,title,up,dn,flat:chs.length-up-dn,n:chs.length,avg,btcUp,stacked,px,a200,
+  return {cls,title,up,dn,flat:chs.length-up-dn,n:chs.length,avg,btcUp,stacked,px,a200,clash,t20,
           haveTrend:btcUp!=null};
 }
 function regBanner(mine){
@@ -30515,6 +30554,7 @@ function regBanner(mine){
     ? `Most of your list is red and BTC is <b>below</b> its 200-period 4-hour average. Longs are fighting the tape: on this toolkit's own six-month test, trend-continuation entries that agreed with the tape made money and reversal entries against it did not. <b>The cheapest thing to do in a tape like this is nothing.</b>`
     : R.cls==='on'
     ? `Most of your list is green and BTC is <b>above</b> its 200-period 4-hour average. The tape is behind long setups. That improves the odds on continuation entries; it does not turn a bad level into a good one.`
+    : R.clash ? `BTC's short 4-hour trend (20 over 50 average) is <b>${R.t20?'up':'down'}</b>, while most of your list and its 200-period average point the other way. Final signals only allows <b>${R.t20?'longs':'shorts'}</b> now, and only when the other checks agree.`
     : `The tape has not picked a side. Breadth and trend disagree, which is the condition where corroborated signals matter most — one engine's opinion is worth least when the market itself has none.`;
   /* the correction watch (global corrTick): a pullback inside the trend, with its start time */
   const C=window.__corrState||null;
@@ -34360,7 +34400,8 @@ function b6OpenNow(t,x){
   const lev=(typeof entryLev==='function'&&entryLev()>0)?entryLev():(trLev||10);
   /* CAL RELAXED opens at a fixed notional of its own (calNotional), NOT the account-wide entry margin — that was
      $5,000 margin × 5x = $25,000, and SEI + PENDLE alone were −$3,900 of the stop losses on 2026-10-16. */
-  const notional=calNotional(), margin=notional/lev, fee=notional*TFEE();
+  const o={src:'CAL RELAXED',dir:x.side,sl:x.sl,lev,margin:calNotional()/lev}; if(window.fitOrder) window.fitOrder(o,entry);
+  const notional=o.margin*lev, margin=o.margin, fee=notional*TFEE(); x=Object.assign({},x,{sl:o.sl});
   /* the account-wide gate; the caller counts a refusal under `risk` */
   const why=(typeof riskRefuse==='function')?riskRefuse(t,trBal(t),x.side,notional,x.sym,undefined,'CAL RELAXED'):null;
   if(why){ B6_WHYNOT=why; return false; }
@@ -37903,6 +37944,7 @@ function riskRefuse(t, bal, dir, notional, sym, skipId, tag){
     if (_c) return 'the ' + dir + ' on ' + String(sym).replace(/USDT$/,'') + ' closed ' + Math.round((Date.now() - _c.closedAt) / 60e3) + ' min ago (' + (_c.how || 'closed') + ') — no new ' + dir + ' there for 4 h'; }
   /* 🧠 the Supervisor: setups that have lost clearly are blocked here (never the person's own orders, never inside the self-test) */
   if (sym && dir && tag && tag !== 'manual' && !window.__skipEqLock && typeof supRefuse === 'function'){ const sv = supRefuse(tag, sym, dir, notional); if (sv) return sv; }
+  if (tag && !window.__skipEqLock && typeof engPauseRefuse === 'function'){ const ep = engPauseRefuse(tag, t); if (ep) return ep; }
   /* ⚖ the coin's own BTC and ETH pairs must point the trade's way (see alignRefuse); a waiting order at its fill (skipId) is not cancelled for missing data */
   if (sym && dir && typeof window.__alignRefuse === 'function'){ const aw = window.__alignRefuse(sym, dir, tag, skipId != null); if (aw) return aw; }
   /* 📉 no automated LONG while BTC is in a correction (see __corrRefuse) */
@@ -38519,6 +38561,20 @@ function occSelfTest(){
         window.__confCache.ZZCONFUSDT={at:Date.now(),dir:'SHORT',up:4,dn:5,n:12}; var cD=window.__confRefuse('ZZCONFUSDT','LONG','occ-brk|4h');
         if(cc0) window.__confCache.ZZCONFUSDT=cc0; else delete window.__confCache.ZZCONFUSDT;
         ok('indicator confirmation: blocks a bot LONG against 8 of 10 SHORT, not a SHORT, not your own order, not a mixed 5/4', !!cA&&!cB&&!cC&&!cD, [cA,cB,cC,cD].map(String).join(' | ')); }
+      /* 2026-12-28: the stop sets the size; a losing engine is paused; one final answer per coin */
+      if(window.stopFit){ var sk0=window.__skipEqLock, pc0=localStorage.getItem('occ_pos_cap'), rk4=localStorage.getItem('occ_risk_per_trade'); window.__skipEqLock=false; localStorage.removeItem('occ_pos_cap'); localStorage.setItem('occ_risk_per_trade','100');
+        var f1=window.stopFit(100000,10,0.2,'occ-lab|x'), f2=window.stopFit(100000,10,0.2,'manual'), o1={src:'occ-pile',dir:'SHORT',lev:10,margin:10000,sl:100.2}; window.fitOrder(o1,100);
+        localStorage.setItem('occ_risk_per_trade','1000'); var f3=window.stopFit(100000,10,1,'occ-lab|x');
+        ok('stop sets the size: $100,000 with a 0.2% stop becomes $10,000 with a 1% stop', f1.stopPct===1&&Math.abs(f1.notional-10000)<1e-6&&Math.abs(o1.sl-101)<1e-9&&Math.abs(o1.margin-1000)<1e-6, JSON.stringify([f1,o1]));
+        ok('stop sets the size: your own order is not resized', f2.notional===100000, f2.notional);
+        ok('no engine position is above $25,000', f3.notional===25000, f3.notional);
+        var lose={closed:[]}; for(var iL=0;iL<5;iL++) lose.closed.push({src:'occ-zztest|4h',sym:'ZZ'+iL+'USDT',dir:'LONG',entry:1,openedAt:9e12+iL,closedAt:9e12+iL,pnl:-10,fee:1});
+        var p5=window.__engPauseRefuse('occ-zztest|4h',lose), p4=window.__engPauseRefuse('occ-zztest|4h',{closed:lose.closed.slice(1)}), pm=window.__engPauseRefuse('manual',lose);
+        ok('losing engine paused after 5 positions, not after 4, never your own orders', !window.__engPauseOn()||(!!p5&&!p4&&!pm), [p5,p4,pm].join(' | '));
+        window.__skipEqLock=sk0; if(pc0!=null) localStorage.setItem('occ_pos_cap',pc0); if(rk4==null) localStorage.removeItem('occ_risk_per_trade'); else localStorage.setItem('occ_risk_per_trade',rk4); }
+      if(window.__fnDecide){ var nw=Date.now(), S0={sig:{hit:0},side:1,occ:'A',fresh:true}, G=function(b,d,x){ var r=window.__fnDecide(Object.assign({},S0,b),d===undefined?null:{dir:d},nw,x||1); return r.call+(r.strong?'+':''); };
+        var fd=[G({},'LONG'),G({},null),G({},'SHORT'),G({occ:'B'},'LONG'),G({fresh:false},'LONG'),G({},'LONG',-1),G({},undefined),G({sig:null},'LONG'),G({side:-1},'SHORT',-1)].join(' ');
+        ok('final signal: one answer, WAIT on any contradiction', fd==='LONG+ LONG WAIT WAIT WAIT WAIT WAIT WAIT SHORT+', fd); }
       /* 2026-10-25: old wide stops tightened to the risk per trade — never looser, never past the mark, never over a moved stop */
       { var rk3=localStorage.getItem('occ_risk_per_trade'); localStorage.setItem('occ_risk_per_trade','100');
         var tt={open:[{sym:'SOLUSDT',dir:'SHORT',entry:103.64,sl:114,notional:5000,lev:5,src:'occ-auto|4h'},
@@ -39848,6 +39904,23 @@ function supLearn(acct, since, regFn){
 function supCands(L){ var floor=Math.max(3,0.2*(L.avgAbs||0));
   return Object.keys(L.cells).map(function(k){return L.cells[k]}).filter(function(s){ return s.n>=SUP_MIN&&s.t<=-2&&s.shrunk<=-floor; }).sort(function(a,b){ return a.shrunk*a.n-b.shrunk*b.n; });
 }
+/* PAUSE LOSING ENGINES (2026-12-28): an engine whose own paper record is negative after 5+ closed positions, fees included,
+   opens nothing more until it is released on the Final signals page. On the record of 11 Nov - 28 Dec this rule alone would have cut the
+   loss from $33,550 to $19,661. A release starts that engine's count again from zero. Off: occ_engpause_on = '0'. */
+var ENGP_KEY='occ_engpause', ENGP_MIN=5, ENGP_C=null;
+function engPauseOn(){ try{ return localStorage.getItem('occ_engpause_on')!=='0'; }catch(e){ return true; } }
+function engRecs(t){ var C=t.closed||[], since=botJ(ENGP_KEY,{}), sig=C.length+'|'+(C[0]&&C[0].closedAt)+'|'+(C[0]&&C[0].id)+'|'+JSON.stringify(since);
+  if(ENGP_C&&ENGP_C.sig===sig) return ENGP_C.r;
+  var by={}, r={}; C.forEach(function(x){ var e=supEngineOf(x.src); if(!e||e==='tv-mirror'||e==='occ-hedge'||(x.closedAt||0)<=(since[e]||0)) return;
+    if(x.how==='FEE'||x.how==='FUNDING'||/^(DUPLICATE|CONTRADICTION) CLOSED/.test(String(x.how||''))) return;
+    var k=x.sym+'|'+x.dir+'|'+(x.openedAt||0)+'|'+x.entry, g=by[k]||(by[k]={e:e,pnl:0,fee:0}); g.pnl+=(+x.pnl||0); g.fee=Math.max(g.fee,+x.fee||0); });
+  Object.keys(by).forEach(function(k){ var g=by[k], q=r[g.e]||(r[g.e]={e:g.e,n:0,net:0,win:0}), v=g.pnl-g.fee; q.n++; q.net+=v; if(v>0) q.win++; });
+  Object.keys(r).forEach(function(e){ r[e].paused=r[e].n>=ENGP_MIN&&r[e].net<0; }); ENGP_C={sig:sig,r:r}; return r; }
+function engPauseRefuse(tag,t){ if(!engPauseOn()||window.__skipEqLock) return null; var e=supEngineOf(tag); if(!e||e==='tv-mirror'||e==='occ-hedge') return null;
+  var q=engRecs(t)[e]; return q&&q.paused?supEngName(e)+' is paused: '+q.n+' closed positions, net −$'+Math.abs(Math.round(q.net))+' after fees. Release it on Final signals':null; }
+window.__engRecs=function(){ var r=engRecs(botAcct()); return Object.keys(r).map(function(e){ return Object.assign({name:supEngName(e)},r[e]); }); };
+window.__engRelease=function(e){ var s=botJ(ENGP_KEY,{}); s[e]=Date.now(); botPut(ENGP_KEY,s); ENGP_C=null; try{ occEvent('BOTS','released',null,'info',supEngName(e)+' released from the losing-engine pause; its count starts again from zero'); }catch(x){} };
+window.__engPauseOn=engPauseOn; window.__engPauseRefuse=engPauseRefuse;
 /* the gate: called by riskRefuse for every automated entry */
 function supRefuse(tag, sym, dir, notional){
   if(!supOn()) return null;

@@ -1,0 +1,398 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OCC Boss</title><link rel="icon" href="boss_logo.svg">
+<style>
+:root{--bg:#080a10;--panel:#111621;--panel2:#171e2b;--line:#2b3446;--fg:#e6edf3;--dim2:#8b96a8;--long:#2ad4a4;--short:#ff6b6b;--accent:#4d9bff;--gold:#f7931a;--dia:#67e8f9}
+body{margin:0;background:var(--bg);color:var(--fg);font:13px system-ui,-apple-system,Segoe UI,sans-serif}
+header{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+header img{width:30px;height:30px}header b{font-size:15px}header a{margin-left:auto;color:var(--accent);text-decoration:none}
+#app{padding:8px 16px 40px;max-width:1380px;margin:0 auto}h2{font-size:15px;margin:18px 0 6px}
+.pos{color:var(--long)}.neg{color:var(--short)}.dim{color:var(--dim2)}
+.banner{background:rgba(210,153,34,.09);border:1px solid rgba(210,153,34,.35);border-radius:8px;padding:8px 11px;font-size:12px;line-height:1.5}
+table{border-collapse:collapse;width:100%}th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}th{color:var(--dim2);font-size:11px;text-transform:uppercase}
+button,select,input{background:var(--panel2);color:var(--fg);border:1px solid var(--line);border-radius:6px;padding:5px 10px;font:inherit}
+button{cursor:pointer}button.primary{border-color:var(--accent)}button.on{background:rgba(77,155,255,.2);border-color:var(--accent)}
+.bar{display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:10px 0}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:10px}
+.card{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px}
+.card.dia{border-color:var(--dia);box-shadow:0 0 0 1px rgba(103,232,249,.35),0 0 22px rgba(103,232,249,.12)}
+.card.gold{border-color:var(--gold)}
+.card h3{margin:0 0 6px;font-size:16px;display:flex;gap:8px;align-items:center}
+.pill{padding:1px 8px;border-radius:10px;font-size:11px;font-weight:700}.pill.L{background:rgba(42,212,164,.18);color:var(--long)}.pill.S{background:rgba(255,107,107,.18);color:var(--short)}
+.v{display:inline-block;min-width:20px;text-align:center;border-radius:5px;padding:0 4px;font-weight:700}
+.v.y{background:rgba(42,212,164,.18);color:var(--long)}.v.n{background:rgba(255,107,107,.18);color:var(--short)}.v.o{color:var(--dim2)}
+.lv{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:8px 0}.lv div{background:#0c1018;border:1px solid var(--line);border-radius:7px;padding:5px 7px}.lv small{display:block;color:var(--dim2);font-size:10px;text-transform:uppercase}
+ul.j{margin:6px 0 0;padding:0;list-style:none}ul.j li{padding:2px 0;line-height:1.45}
+</style></head><body>
+<header><img src="boss_logo.svg" alt=""><b>OCC Boss</b><span class="dim">reads all the OCC tools, led by the OCC signal grade and the pattern scanner · paper analysis only</span><a href="OCC_Toolkit_Power_v4.html">← OCC Toolkit</a></header>
+<div id="app">
+ <div class="bar" style="padding:8px;border:1px solid rgba(255,255,255,.12);border-radius:8px">
+  <b>🪙 Coins:</b><select id="listSel"><option value="MY">★ My list</option><option value="TOP25">Top 25</option><option value="TOP50">Top 50</option><option value="TOP100">Top 100</option></select>
+  <b style="margin-left:10px">💎 Diamond needs:</b><select id="needSel" title="A diamond always needs OCC grade A and the pattern scanner agreeing. This sets how many of the 8 other tools must agree as well."><option value="1">grade A + pattern + 1 of the 8 other tools</option><option value="2">grade A + pattern + 2 of 8</option><option value="3">grade A + pattern + 3 of 8</option><option value="4">grade A + pattern + 4 of 8</option><option value="5">grade A + pattern + 5 of 8</option><option value="6">grade A + pattern + 6 of 8</option></select>
+  <select id="freshSel" title="Fresh = opened in the last 8 hours, no target hit yet, price still close to the entry"><option value="1">Fresh signals only</option><option value="0">Also grade signals already running</option></select>
+  <button id="reBtn" style="margin-left:auto">Refresh now</button><select id="rfSel" title="How often the page re-reads the market by itself. Shared with the other OCC pages in this browser."></select>
+  <button id="bell"></button><select id="alSel" title="Which grades send an alert"><option value="1">alert on 💎 diamond + 🥇 gold</option><option value="0">alert on 💎 diamond only</option></select>
+ </div>
+ <div class="banner">The Boss does not invent a signal. It takes the OCC signal (the one on OCC Signals and in the kits), <b>grades it the way OCC Signals now does</b>, asks the <b>pattern scanner</b> whether a tested chart pattern agrees, and then lets eight other tools vote: BTC trend, the MTF sides (1h, 4h, 1D), hammer / shooting-star candles, the Elliott Wave scenario, strong support / resistance, the Prophet-style forecast, today's liquidations, and Bitcoin ETF flows.
+ <br><b style="color:var(--dia)">💎 Diamond</b> = <b>fresh</b> (opened in the last 8 hours, no target hit, price still near the entry) + <b>OCC grade A</b> (a trend flip while BTC's trend is still young) + <b>the pattern scanner agrees</b> (a double bottom / top, EMA 20/50 cross or RSI divergence the same way in the last 4 candles) + the chosen number of the other tools agreeing, at most one against.
+ <b style="color:var(--gold)">🥇 Gold</b> = fresh + OCC grade A, without the pattern. <b>Weak</b> = a grade B signal (late flip) or grade C (re-entry): shown in the table, never promoted.
+ <br><b>📏 Why these two lead (replay of 4h, 78 coins, Sep 2024 – Dec 2026, fees in):</b>
+ <table style="margin:6px 0;max-width:720px"><thead><tr><th>Group</th><th>Signals</th><th>Won</th><th>Profit factor (first half / second half)</th></tr></thead><tbody>
+ <tr><td>Grade A + a tested pattern agrees (💎 base)</td><td>894</td><td>63%</td><td class="pos">1.80 (2.46 / 1.39)</td></tr>
+ <tr><td>Grade A, no pattern (🥇)</td><td>3,820</td><td>61%</td><td class="pos">1.45 (1.59 / 1.30)</td></tr>
+ <tr><td>Grade B — late flip</td><td>1,670</td><td>54%</td><td class="neg">0.85 — lost</td></tr>
+ <tr><td>Grade C — re-entry</td><td>10,442</td><td>54%</td><td>0.98 — no edge</td></tr></tbody></table>
+ The pattern's extra help was large in the first half and small in the second (1.39 against 1.30), so treat it as a tie-breaker, not a guarantee. Past prices on coins that still trade today: expect less live.
+ <br><b>Checked again on 28 Dec 2026 on years not used above (30 coins, Jan 2021 – Aug 2024, fees in): the edge was much smaller.</b> Grade A + pattern: 378 signals, 53% won, profit factor 1.08. Grade A without it: 1,876, 55%, 1.07. In 2022 both lost (0.66 and 0.82). Read every grade as a small lean, not a proven winner.</div>
+ <div class="banner" style="margin-top:8px;border-color:rgba(255,107,107,.5);background:rgba(255,107,107,.07)"><b>📏 The eight other tools (back-test run 2026-12-06, the OLD diamond rule): their votes did NOT make signals win more.</b> This is why they only count on top of the grade and the pattern. Every OCC signal on 16 major coins from 2023-12-01 to 2026-12-04 was replayed (4,887 signals, fees in), and each was graded with the first five tools (BTC trend, MTF, hammer / star, Elliott, support / resistance) using only what was known at the entry. The Prophet, liquidation and ETF votes and the fresh / first-signal filter were added afterwards and are NOT in this test (liquidation and ETF history is not available to test).
+ <table style="margin:6px 0;max-width:640px"><thead><tr><th>Group</th><th>Signals</th><th>Won</th><th>Profit factor</th></tr></thead><tbody>
+ <tr><td>All OCC signals</td><td>4,887</td><td>55%</td><td>1.09</td></tr>
+ <tr><td>💎 Diamond (3+ agree, none against)</td><td>726</td><td>50%</td><td>0.93 — lost a little</td></tr>
+ <tr><td>🥇 Gold</td><td>2,682</td><td>55%</td><td>1.10</td></tr>
+ <tr><td>OCC signal only</td><td>1,479</td><td>59%</td><td>1.16</td></tr>
+ <tr><td>Diamond needing 4 tools</td><td>113</td><td>48%</td><td>0.75</td></tr></tbody></table>
+ Profit factor = money won ÷ money lost; above 1 makes money. Allowing for luck, diamonds were between 0.10R worse and 0.01R better per trade than the rest — so no better, possibly worse. Why: the Elliott "next wave" vote agreed mostly when the move was already late (signals it agreed with: profit factor 0.86; signals it disagreed with: 1.19). MTF, hammer / star and support / resistance made no reliable difference in both halves of the period.
+ <b>The one thing that did matter:</b> a first signal (a fresh SuperTrend flip) made money in both halves (1,807 signals, 58% won, profit factor 1.22), while <b>re-entry</b> signals only broke even (3,080 signals, 54% won, profit factor 1.02). Cards say "(re-entry)" when a signal is one.
+ Limits: graded at the moment of entry (the live page also regrades while a signal is open); 16 large coins; coins move together, so 4,887 signals are worth far fewer independent ones. Use the grades to read the chart, not as proof.</div>
+ <div id="stat" class="dim" style="margin:8px 0"></div>
+ <h2>💎 Diamond signals</h2><div id="dia" class="cards"></div>
+ <h2>🥇 Gold — fresh grade A OCC signal</h2><div id="gold" class="cards"></div>
+ <h2>All coins — what each tool says now</h2>
+ <div style="overflow:auto"><table><thead><tr><th>Coin</th><th>Price</th><th>Grade</th><th title="Open signal from the OCC engine (SuperTrend 10/2 flip on 4h with BTC's trend)">OCC signal</th><th>BTC trend</th><th title="A tested 4h pattern (double bottom / top, EMA 20/50 cross, RSI divergence) in the last 4 candles, with BTC's trend">Pattern scanner</th><th title="OCC side on 1h / 4h / 1D">MTF 1h·4h·1D</th><th>Hammer / star</th><th>Elliott next</th><th>Support / resistance</th><th>Prophet forecast</th><th title="Which side was liquidated more today (Liquidation tool)">Liquidations</th><th title="Latest Bitcoin ETF net flow (ETF tool) — one vote for the whole market">ETF flows</th><th>For / against</th></tr></thead><tbody id="all"></tbody></table></div>
+</div>
+<script>
+'use strict';
+var CFG={tf:'4h',tfMs:4*3600e3,candles:500,stLen:10,stMult:2,atrLen:14,stopAtr:3,step:0.5,pieces:5,beAfterT1:true,hold:10,riskPct:30,maxLev:50,cost:0.0007,hosts:['https://data-api.binance.vision','https://api.binance.com']};
+var TFS={'1h':3600e3,'4h':4*3600e3,'1d':864e5};
+var DEF_COINS='BTC ETH SOL XRP BNB DOGE ADA TRX LINK AVAX SUI XLM HBAR BCH LTC DOT UNI AAVE NEAR TON';
+/* ===== OCC signal engine: copied unchanged from OCC_Golden_Signals.html ===== */
+function tpList(en, side, R){
+  var gap = R * CFG.step;
+  if (side === -1) gap = Math.min(gap, en * 0.9 / CFG.pieces);
+  var out = []; for (var k = 1; k <= CFG.pieces; k++) out.push(en + side * gap * k);
+  return out;
+}
+
+function ema(s, n){ var a = 2 / (n + 1), e = null; return s.map(function(v){ e = e === null ? v : e + a * (v - e); return e; }); }
+function atr(B, n){ var e = null; return B.map(function(b, i){ var tr = i ? Math.max(b.h - b.l, Math.abs(b.h - B[i-1].c), Math.abs(b.l - B[i-1].c)) : b.h - b.l; e = e === null ? tr : e + (tr - e) / n; return e; }); }
+function stDir(B, n, m){
+  var A = atr(B, n), fu = null, fl = null, d = 1;
+  return B.map(function(b, i){
+    var h2 = (b.h + b.l) / 2, u = h2 + m * A[i], l = h2 - m * A[i], pc = i ? B[i-1].c : b.c;
+    fu = (fu === null || u < fu || pc > fu) ? u : fu;
+    fl = (fl === null || l > fl || pc < fl) ? l : fl;
+    d = b.c > fu ? 1 : b.c < fl ? -1 : d; return d; });
+}
+/* ---- every signal and its outcome is rebuilt from the candles on each refresh: nothing is lost when the tab closes.
+        Inside one candle the stop is checked BEFORE the targets (the cautious reading). ---- */
+function signalsFor(sym, B, trend, tf){
+  var out = [], d = stDir(B, CFG.stLen, CFG.stMult), A = atr(B, CFG.atrLen), now = Date.now(), ms = TFS[tf];
+  /* re-entry (2026-12-05, user's choice; NOT part of the backtest): once a trade has closed, the next finished candle on
+     which SuperTrend still points the same way and BTC's trend still agrees opens a new signal on the same side */
+  var reIdx = -1, reSide = 0;
+  for (var i = 60; i < B.length - 1; i++){
+    var flip = d[i] !== d[i-1], re = !flip && reIdx >= 0 && i > reIdx && d[i] === reSide;
+    if (!flip && !re) continue;
+    if (flip) reIdx = -1;
+    if (B[i].t + ms > now) continue;                 /* the flip candle must be finished */
+    var side = d[i]; if (trend[B[i].t] !== side) continue; /* only with BTC's 4h 20/50 trend */
+    var en = B[i+1].o, R = CFG.stopAtr * A[i], stop = en - side * R, rem = 1, pnl = 0, hit = 0, status = 'open', ev = [], closedAt = null, exit = null, j;
+    var tps = tpList(en, side, R);
+    for (j = i + 1; j < Math.min(B.length, i + 1 + CFG.hold); j++){
+      var b = B[j];
+      if (side === 1 ? b.l <= stop : b.h >= stop){ pnl += rem * side * (stop - en) / R; rem = 0; status = hit ? (stop === en ? 'breakeven' : 'stop after T' + hit) : 'stop'; exit = stop; closedAt = b.t; ev.push({ t: b.t, k: 'stop', px: stop }); break; }
+      while (hit < CFG.pieces && (side === 1 ? b.h >= tps[hit] : b.l <= tps[hit])){
+        pnl += (1 / CFG.pieces) * (tps[hit] - en) * side / R; rem -= 1 / CFG.pieces; ev.push({ t: b.t, k: 'T' + (hit + 1), px: tps[hit] }); hit++;
+        if (CFG.beAfterT1) stop = en; }
+      if (rem < 1e-9){ rem = 0; status = 'all targets'; exit = tps[CFG.pieces - 1]; closedAt = b.t; break; }
+    }
+    var last = B[Math.min(B.length, i + 1 + CFG.hold) - 1], timeUp = i + 1 + CFG.hold <= B.length && last.t + ms <= now;
+    if (rem > 0 && timeUp){ pnl += rem * side * (last.c - en) / R; status = 'time exit' + (hit ? ' after T' + hit : ''); exit = last.c; closedAt = last.t + ms; rem = 0; j = i + CFG.hold; }
+    if (re) status = rem > 0 ? status : status + ' (re-entry)';
+    if (rem > 0){ reIdx = -1; } else { reIdx = Math.min(j, B.length - 1); reSide = side; }
+    var costR = 2 * CFG.cost * en / R, px = B[B.length - 1].c, lev = Math.max(1, Math.min(CFG.maxLev, Math.floor(CFG.riskPct / (R / en * 100))));
+    var openR = rem > 0 ? rem * side * (px - en) / R : 0;
+    out.push({ id: (tf === '4h' ? '' : tf + '-') + sym + '-' + B[i].t, sym: sym, tf: tf, tfMs: ms, side: side, t: B[i+1].t, entry: en, stop0: en - side * R, stop: stop, R: R, tps: tps, hit: hit, rem: rem,
+      status: status, open: rem > 0, r: pnl + openR - costR, banked: pnl, ev: ev, closedAt: closedAt, exit: exit, px: px, lev: lev,
+      expires: B[i+1].t + CFG.hold * ms, re: re });
+  }
+  return out;
+}
+/* ===== hammer / star + Elliott Wave: copied unchanged from OCC_Hammers_Peaks.html ===== */
+function hpAtr(B,n){let e=null;return B.map((b,i)=>{const tr=i?Math.max(b.h-b.l,Math.abs(b.h-B[i-1].c),Math.abs(b.l-B[i-1].c)):b.h-b.l;e=e===null?tr:e+(tr-e)/n;return e})}
+function fmtHp(p){const a=Math.abs(p);return p.toLocaleString('en-US',{maximumFractionDigits:a>=1000?1:a>=1?3:a>=0.01?5:8})}
+function hpShape(B,i,E){const b=B[i],r=b.h-b.l;if(!(r>0))return null;
+  const body=Math.abs(b.c-b.o),up=b.h-Math.max(b.o,b.c),lo=Math.min(b.o,b.c)-b.l;
+  if(body>0.35*r)return null;
+  const fell=B[i-6]&&B[i-1].c<B[i-6].c&&b.c<E[i], rose=B[i-6]&&B[i-1].c>B[i-6].c&&b.c>E[i];
+  if(lo>=2*body&&lo>=0.6*r&&up<=0.15*r&&fell)return{k:'hammer',dir:1,ic:'🔨'};
+  if(up>=2*body&&up>=0.6*r&&lo<=0.15*r&&fell)return{k:'inverted hammer',dir:1,ic:'⤒'};
+  if(up>=2*body&&up>=0.6*r&&lo<=0.15*r&&rose)return{k:'shooting star',dir:-1,ic:'☄'};
+  return null}
+function hpZig(B,A){const P=[];let dir=0,ext=0,hI=0,lI=0;
+  for(let i=1;i<B.length;i++){const th=2*A[i];
+    if(dir===0){if(B[i].h>B[hI].h)hI=i;if(B[i].l<B[lI].l)lI=i;
+      if(B[hI].h-B[lI].l>=th){if(hI>lI){P.push({i:lI,px:B[lI].l,t:'L'});dir=1;ext=hI}else{P.push({i:hI,px:B[hI].h,t:'H'});dir=-1;ext=lI}}continue}
+    if(dir===1){if(B[i].h>B[ext].h)ext=i;else if(B[ext].h-B[i].l>=th){P.push({i:ext,px:B[ext].h,t:'H'});dir=-1;ext=i}}
+    else{if(B[i].l<B[ext].l)ext=i;else if(B[i].h-B[ext].l>=th){P.push({i:ext,px:B[ext].l,t:'L'});dir=1;ext=i}}}
+  if(dir!==0)P.push({i:ext,px:dir===1?B[ext].h:B[ext].l,t:dir===1?'H':'L',open:true});   /* the leg still running */
+  return P}
+const HP_EWL=['0','1','2','3','4','5','A','B','C'];
+function hpEwCheck(Q){/* Q = swing points labelled 0,1,2,... ; returns {ok,why[]} */
+  const d=Q[1].px>Q[0].px?1:-1,w=k=>Math.abs(Q[k].px-Q[k-1].px),why=[];let ok=true;
+  if(Q.length>2){const r=d*(Q[2].px-Q[0].px)>0;why.push((r?'✓':'✗')+' wave 2 stays '+(d>0?'above':'below')+' the start of wave 1');ok=ok&&r}
+  if(Q.length>3){const r=d*(Q[3].px-Q[1].px)>0;ok=ok&&r;if(!r)why.push('✗ wave 3 does not get past the end of wave 1')}
+  if(Q.length>4){const r=d*(Q[4].px-Q[1].px)>0;why.push((r?'✓':'✗')+' wave 4 stays out of wave 1\'s price range');ok=ok&&r}
+  if(Q.length>5){const r=!(w(3)<w(1)&&w(3)<w(5));why.push((r?'✓':'✗')+' wave 3 is not the shortest of waves 1, 3 and 5');ok=ok&&r;
+    const r2=d*(Q[5].px-Q[3].px)>0;ok=ok&&r2;if(!r2)why.push('✗ wave 5 does not get past the end of wave 3')}
+  else if(Q.length>3)why.push('· wave 3 vs 5 length: not known yet');
+  if(Q.length>6){const r=d*(Q[6].px-Q[5].px)<0;ok=ok&&r}
+  return {ok,why,d}}
+function hpElliott(B,A,px){
+  const Z=hpZig(B,A);if(Z.length<4)return {none:'not enough swings yet ('+Z.length+')',Z};
+  const last=Z.length-1;let best=null;
+  /* the count must run through the latest swing; prefer the one that explains the most swings */
+  for(let len=Math.min(9,Z.length);len>=3;len--){const s=last-len+1;if(s<0)continue;const Q=Z.slice(s);
+    const c=hpEwCheck(Q.slice(0,Math.min(Q.length,6)));if(!c.ok)continue;
+    if(Q.length>6&&!hpEwCheck(Q).ok)continue;best={Q,c,s};break}
+  if(!best)return {none:'no clear count — the latest swings break at least one of the three rules',Z};
+  const {Q,c}=best,d=c.d,k=Q.length-1,L=HP_EWL,p=j=>Q[j].px,w=j=>Math.abs(p(j)-p(j-1)),fmt=fmtHp;
+  /* the last swing is still forming (open), so the wave we are IN is labelled L[k]; the next one is L[k+1] */
+  let inW=L[k],next,tg=[],inv,txt;
+  if(k===1){next='2';tg=[p(1)-d*0.5*w(1),p(1)-d*0.618*w(1)];inv=p(0);txt='wave 2, giving back 50–62% of wave 1'}
+  else if(k===2){next='3';tg=[p(2)+d*1.618*w(1),p(2)+d*1.0*w(1)];inv=p(0);txt='wave 3, often 1.618 × wave 1'}
+  else if(k===3){next='4';tg=[p(3)-d*0.382*w(3),p(3)-d*0.5*w(3)];inv=p(1);txt='wave 4, giving back 38–50% of wave 3'}
+  else if(k===4){next='5';tg=[p(4)+d*w(1),p(4)+d*0.618*(Math.abs(p(3)-p(0)))];inv=p(1);txt='wave 5, often as long as wave 1'}
+  else if(k===5){next='A';const im=Math.abs(p(5)-p(0));tg=[p(5)-d*0.382*im,p(5)-d*0.618*im];inv=p(4);txt='a correction (wave A) of 38–62% of the whole 1–5 move'}
+  else if(k===6){next='B';tg=[p(6)+d*0.5*w(6),p(6)+d*0.618*w(6)];inv=p(5);txt='wave B, giving back 50–62% of wave A'}
+  else if(k===7){next='C';tg=[p(7)-d*w(6),p(7)-d*1.618*w(6)];inv=p(5);txt='wave C, often as long as wave A'}
+  else {next='1';tg=[p(8)+d*0.5*Math.abs(p(8)-p(5))];inv=p(8);txt='a new cycle after the A-B-C correction'}
+  const nextDir=['2','4','A','C'].includes(next)?-d:d;
+  const say=`We seem to be in wave ${inW} of ${k<=5?'a '+(d>0?'rising':'falling')+' 5-wave move':'the A-B-C correction after it'}. Next in this scenario: ${txt} → ${tg.map(fmt).join(' / ')}. The count is wrong if price ${(k<=5)===(d>0)?'falls below':'rises above'} ${fmt(inv)}.`;
+  return {Q,c,k,inW,next,tg,inv,d,nextDir,say,Z}}
+/* ===== Prophet-style forecast: copied unchanged from OCC_Hammers_Peaks.html ===== */
+function hpSolve(A,b){const n=b.length;for(let i=0;i<n;i++){let m=i;for(let r=i+1;r<n;r++)if(Math.abs(A[r][i])>Math.abs(A[m][i]))m=r;[A[i],A[m]]=[A[m],A[i]];[b[i],b[m]]=[b[m],b[i]];
+  const d=A[i][i]||1e-12;for(let r=0;r<n;r++){if(r===i)continue;const f=A[r][i]/d;if(!f)continue;for(let c=i;c<n;c++)A[r][c]-=f*A[i][c];b[r]-=f*b[i]}}return b.map((v,i)=>v/(A[i][i]||1e-12))}
+function hpProphet(B,tfMs,H){
+  const n=B.length,y=B.map(b=>Math.log(b.c)),y0=y[0],ys=y.map(v=>v-y0),T=n-1,K=20,cp=[];for(let j=1;j<=K;j++)cp.push(Math.floor(0.9*T*j/(K+1))/T);
+  const dayB=864e5/tfMs,wkB=7*864e5/tfMs;
+  const feat=i=>{const t=i/T,f=[1,t];cp.forEach(c=>f.push(Math.max(0,t-c)));
+    if(dayB>=4)for(let k=1;k<=Math.min(3,Math.floor(dayB/2));k++){const a=2*Math.PI*k*i/dayB;f.push(Math.sin(a),Math.cos(a))}
+    for(let k=1;k<=3;k++){const a=2*Math.PI*k*i/wkB;f.push(Math.sin(a),Math.cos(a))}return f};
+  const X=[];for(let i=0;i<n;i++)X.push(feat(i));const p=X[0].length,A=Array.from({length:p},()=>new Array(p).fill(0)),b=new Array(p).fill(0);
+  for(let i=0;i<n;i++){const f=X[i];for(let r=0;r<p;r++){b[r]+=f[r]*ys[i];for(let c=0;c<p;c++)A[r][c]+=f[r]*f[c]}}
+  for(let r=0;r<p;r++)A[r][r]+=(r>=2&&r<2+K)?0.05:(r<2?1e-9:n*1e-4);
+  const w=hpSolve(A,b),fit=i=>feat(i).reduce((s,v,k)=>s+v*w[k],0);
+  let ss=0;for(let i=0;i<n;i++){const e=ys[i]-fit(i);ss+=e*e}const sd=Math.sqrt(ss/Math.max(1,n-p));let off=0;for(let i=n-6;i<n;i++)off+=(ys[i]-fit(i))/6;   /* level anchor: start from where price actually is */
+  const path=[];for(let h=1;h<=H;h++){const v=fit(T+h)+off,band=1.28*sd*Math.sqrt(1+h/8);path.push({h,px:Math.exp(v+y0),lo:Math.exp(v-band+y0),hi:Math.exp(v+band+y0)})}
+  const slope=w[1]+cp.reduce((s,c,j)=>s+w[2+j],0);   /* last trend slope, log units per full window */
+  return {path,end:path[H-1],slopePct:(Math.exp(slope/T)-1)*100,sd}}
+/* ===== MTF OCC side (OCC R5.1, SMMA 8 on candles 3x bigger; same settings as OCC_MTF_Signals.html) ===== */
+function smma(s,n){const o=[];let sum=0;for(let i=0;i<s.length;i++){if(i<n){sum+=s[i];o[i]=i===n-1?sum/n:NaN}else o[i]=o[i-1]+(s[i]-o[i-1])/n}return o}
+function occSide(B,baseMs){const N=3,A=[];let g=null;B.forEach(b=>{const gi=Math.floor(b.t/(baseMs*N));if(!A.length||gi!==g){A.push({o:b.o,c:b.c,n:1});g=gi}else{const a=A[A.length-1];a.c=b.c;a.n++}});
+  if(A.length&&A[0].n<N)A.shift();if(A.length<11)return 0;const mc=smma(A.map(a=>a.c),8),mo=smma(A.map(a=>a.o),8),L=A.length-1;return mc[L]>mo[L]?1:mc[L]<mo[L]?-1:0}
+/* ===== strong support / resistance: same rule as OCC_MTF_Signals.html (daily swing 2 points, 4h swing 1, 5+ points = strong) ===== */
+function srLevels(H4,D1){const P=[];let price=NaN;[[D1?D1.slice(-366):[],3,2],[H4||[],5,1]].forEach(([B,w,wt])=>{if(!B.length)return;price=B[B.length-1].c;
+  for(let i=w;i<B.length-1-w;i++){let hi=true,lo=true;for(let j=i-w;j<=i+w;j++){if(B[j].h>B[i].h)hi=false;if(B[j].l<B[i].l)lo=false}if(hi)P.push({p:B[i].h,wt});if(lo)P.push({p:B[i].l,wt})}});
+  if(!P.length||!(price>0))return null;let rng=0.03;if(D1&&D1.length>15){const d=D1.slice(-15,-1);rng=d.reduce((a,b)=>a+(b.h-b.l)/b.c,0)/d.length}
+  const tol=Math.min(0.02,Math.max(0.004,rng*0.35)),L=[];P.sort((a,b)=>a.p-b.p).forEach(x=>{const c=L[L.length-1];if(c&&x.p<=c.lo*(1+tol)){c.sum+=x.p*x.wt;c.score+=x.wt;c.n++}else L.push({lo:x.p,sum:x.p*x.wt,score:x.wt,n:1})});
+  const pick=side=>{let best=null;L.forEach(c=>{const p=c.sum/c.score;if(c.score<5||(side<0?p>price*0.997:p<price*1.003))return;if(!best||Math.abs(p-price)<Math.abs(best.p-price))best={p,n:c.n,dist:(p/price-1)*100}});return best};
+  return{sup:pick(-1),res:pick(1)}}
+/* ===== page ===== */
+const $=id=>document.getElementById(id),ls=(k,d)=>{try{const v=localStorage.getItem(k);return v===null?d:v}catch(e){return d}},lsSet=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+const STABLE=/^(USDC|FDUSD|TUSD|DAI|USDP|USD1|EUR|EURI|AEUR|BUSD|USDE|XUSD|BFUSD|PAXG|XAUT|WBTC|WBETH|BNSOL|U|RLUSD)$/;
+const fmt=fmtHp,esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let ROWS=[],BUSY=false,AT=0,ERR=0;
+async function getJ(path){let err;for(const h of CFG.hosts){try{const r=await fetch(h+path);if(r.ok)return await r.json();err=new Error('HTTP '+r.status)}catch(e){err=e}}throw err}
+async function kl(sym,tf,n){const r=await getJ('/api/v3/klines?symbol='+sym+'USDT&interval='+tf+'&limit='+n);return r.map(x=>({t:+x[0],o:+x[1],h:+x[2],l:+x[3],c:+x[4]}))}
+/* ?embed=1: read silently inside the toolkit's Final signals page, which shows the result; no alerts from there */
+const EMBED=/[?&]embed=1/.test(location.search);
+function shareRows(){if(!EMBED)return;const S=ROWS.map(r=>({sym:r.sym,px:r.px,side:r.side,grade:r.grade,occ:r.occ,fresh:r.fresh,pat:r.pat,f:r.f,ag:r.ag,J:r.J.map(j=>[j.k,j.d]),sig:r.sig&&{t:r.sig.t,entry:r.sig.entry,stop:r.sig.stop,R:r.sig.R,tps:r.sig.tps,hit:r.sig.hit,expires:r.sig.expires}}));
+  const past=ROWS.flatMap(r=>r.past||[]);lsSet('occ_boss_rows',JSON.stringify({at:AT,btc:BTCNOW,err:ERR,rows:S,past}))}
+let BTCNOW=0;
+async function coinList(){const qc=EMBED&&(new URLSearchParams(location.search).get('coins')||'').split(',').filter(c=>/^[A-Z0-9]{1,15}$/.test(c));if(qc&&qc.length)return qc.slice(0,100);const m=ls('occ_boss_list','MY');
+  if(m==='MY'){const own=ls('occ_gold_coins2','').toUpperCase().split(/[\s,]+/).filter(Boolean);return (own.length?own:DEF_COINS.split(' ')).slice(0,100)}
+  const T=await getJ('/api/v3/ticker/24hr');return T.filter(x=>/USDT$/.test(x.symbol)&&+x.quoteVolume>0).map(x=>({c:x.symbol.replace(/USDT$/,''),v:+x.quoteVolume})).filter(x=>!STABLE.test(x.c)&&!/(UP|DOWN|BULL|BEAR)$/.test(x.c)).sort((a,b)=>b.v-a.v).slice(0,+m.slice(3)).map(x=>x.c)}
+/* ===== pattern code: copied unchanged from OCC_Pattern_Scanner.html (2026-12-07) ===== */
+function rsi(c, n){
+  var o = [50], g = 0, l = 0;
+  for (var i = 1; i < c.length; i++){
+    var d = c[i] - c[i-1], u = Math.max(d, 0), dn = Math.max(-d, 0);
+    if (i <= n){ g += u / n; l += dn / n; } else { g = (g * (n - 1) + u) / n; l = (l * (n - 1) + dn) / n; }
+    o.push(l === 0 ? 100 : 100 - 100 / (1 + g / l));
+  }
+  return o;
+}
+function boll(c){
+  var up = [], lo = [], bw = [];
+  for (var i = 0; i < c.length; i++){
+    if (i < 19){ up.push(null); lo.push(null); bw.push(null); continue; }
+    var s = 0, s2 = 0; for (var j = i - 19; j <= i; j++){ s += c[j]; s2 += c[j] * c[j]; }
+    var m = s / 20, sd = Math.sqrt(Math.max(s2 / 20 - m * m, 0)); up.push(m + 2 * sd); lo.push(m - 2 * sd); bw.push(m ? 4 * sd / m : 0);
+  }
+  return { up: up, lo: lo, bw: bw };
+}
+/* ---- the nine patterns, on finished candles only. These are the definitions the replay used (bt_pat.py). ---- */
+function patternEvents(B, lf, from, F){
+  var c = F.c, A = F.A, e20 = F.e20, e50 = F.e50, e200 = F.e200, R = F.R, d = F.d, bb = F.bb, W = 3, ev = [], PH = [], PL = [], i, j;
+  function hiOf(a, b){ var m = -Infinity; for (var x = Math.max(0, a); x < b; x++) if (B[x].h > m) m = B[x].h; return m; }
+  function loOf(a, b){ var m = Infinity; for (var x = Math.max(0, a); x < b; x++) if (B[x].l < m) m = B[x].l; return m; }
+  function isPH(k){ if (k < W || k + W > lf) return false; for (j = k - W; j < k; j++) if (!(B[k].h > B[j].h)) return false; for (j = k + 1; j <= k + W; j++) if (!(B[k].h >= B[j].h)) return false; return true; }
+  function isPL(k){ if (k < W || k + W > lf) return false; for (j = k - W; j < k; j++) if (!(B[k].l < B[j].l)) return false; for (j = k + 1; j <= k + W; j++) if (!(B[k].l <= B[j].l)) return false; return true; }
+  for (i = 2 * W; i <= lf; i++){
+    var k = i - W, newPH = isPH(k), newPL = isPL(k);              /* a swing is known 3 candles after it */
+    if (newPH) PH.push(k); if (newPL) PL.push(k);
+    if (i < from || i < 22) continue;
+    var b = B[i], p = B[i-1], a, q, mids, neck;
+    /* 20-candle breakout (fresh) */
+    if (b.c > hiOf(i - 20, i) && p.c <= hiOf(i - 21, i - 1)) ev.push({ i: i, p: 'breakout', side: 1 });
+    if (b.c < loOf(i - 20, i) && p.c >= loOf(i - 21, i - 1)) ev.push({ i: i, p: 'breakout', side: -1 });
+    /* SuperTrend flip */
+    if (d[i] !== d[i-1]) ev.push({ i: i, p: 'flip', side: d[i] });
+    /* EMA 20/50 cross */
+    if ((e20[i] > e50[i]) !== (e20[i-1] > e50[i-1])) ev.push({ i: i, p: 'emacross', side: e20[i] > e50[i] ? 1 : -1 });
+    var body = Math.abs(b.c - b.o), pb = Math.abs(p.c - p.o), rng = b.h - b.l;
+    /* engulfing at a 10-candle extreme */
+    if (b.c > b.o && p.c < p.o && b.c >= p.o && b.o <= p.c && body > pb && Math.min(b.l, p.l) <= loOf(i - 10, i + 1)) ev.push({ i: i, p: 'engulf', side: 1 });
+    if (b.c < b.o && p.c > p.o && b.c <= p.o && b.o >= p.c && body > pb && Math.max(b.h, p.h) >= hiOf(i - 10, i + 1)) ev.push({ i: i, p: 'engulf', side: -1 });
+    /* hammer / shooting star at a 10-candle extreme */
+    if (rng > 0 && body > 0){
+      var lw = Math.min(b.o, b.c) - b.l, uw = b.h - Math.max(b.o, b.c);
+      if (lw >= 2 * body && uw <= 0.5 * body && b.l <= loOf(i - 10, i + 1) && rng >= 0.8 * A[i]) ev.push({ i: i, p: 'hammer', side: 1 });
+      if (uw >= 2 * body && lw <= 0.5 * body && b.h >= hiOf(i - 10, i + 1) && rng >= 0.8 * A[i]) ev.push({ i: i, p: 'hammer', side: -1 });
+    }
+    /* double bottom / top: the close breaks the swing between the two */
+    if (PL.length >= 2){
+      a = PL[PL.length - 2]; q = PL[PL.length - 1];
+      if (q - a >= 5 && q - a <= 40 && Math.abs(B[a].l - B[q].l) <= 0.5 * A[q]){
+        mids = PH.filter(function(x){ return x > a && x < q; });
+        if (mids.length){ neck = Math.max.apply(null, mids.map(function(x){ return B[x].h; })); if (b.c > neck && p.c <= neck && i - q <= 15) ev.push({ i: i, p: 'double', side: 1 }); }
+      }
+    }
+    if (PH.length >= 2){
+      a = PH[PH.length - 2]; q = PH[PH.length - 1];
+      if (q - a >= 5 && q - a <= 40 && Math.abs(B[a].h - B[q].h) <= 0.5 * A[q]){
+        mids = PL.filter(function(x){ return x > a && x < q; });
+        if (mids.length){ neck = Math.min.apply(null, mids.map(function(x){ return B[x].l; })); if (b.c < neck && p.c >= neck && i - q <= 15) ev.push({ i: i, p: 'double', side: -1 }); }
+      }
+    }
+    /* RSI divergence, on the candle the second swing is confirmed */
+    if (newPL && PL.length >= 2){ a = PL[PL.length - 2]; q = PL[PL.length - 1];
+      if (q - a >= 5 && q - a <= 40 && B[q].l < B[a].l && R[q] > R[a] + 3 && R[q] < 45) ev.push({ i: i, p: 'diverg', side: 1 }); }
+    if (newPH && PH.length >= 2){ a = PH[PH.length - 2]; q = PH[PH.length - 1];
+      if (q - a >= 5 && q - a <= 40 && B[q].h > B[a].h && R[q] < R[a] - 3 && R[q] > 55) ev.push({ i: i, p: 'diverg', side: -1 }); }
+    /* squeeze breakout */
+    if (i - 100 >= 19){
+      var win = bb.bw.slice(i - 100, i).sort(function(x, y){ return x - y; }), thr = win[20], mn = Math.min.apply(null, bb.bw.slice(i - 5, i));
+      if (mn <= thr){
+        if (b.c > bb.up[i] && p.c <= bb.up[i-1]) ev.push({ i: i, p: 'squeeze', side: 1 });
+        if (b.c < bb.lo[i] && p.c >= bb.lo[i-1]) ev.push({ i: i, p: 'squeeze', side: -1 });
+      }
+    }
+    /* pullback in a stacked trend */
+    if (e20[i] > e50[i] && e50[i] > e200[i] && b.l <= e20[i] && b.c > e20[i] && b.c > b.o && p.c > e50[i-1]) ev.push({ i: i, p: 'pullback', side: 1 });
+    if (e20[i] < e50[i] && e50[i] < e200[i] && b.h >= e20[i] && b.c < e20[i] && b.c < b.o && p.c < e50[i-1]) ev.push({ i: i, p: 'pullback', side: -1 });
+  }
+  return ev;
+}
+/* Pattern scanner vote (2026-12-07): the 4h patterns that passed the replay besides the flip itself (double bottom / top,
+   EMA 20/50 cross, RSI divergence), seen in the last 4 finished candles in the direction BTC's trend had on that candle.
+   Replay, 4h, 78 coins, fees in: a grade A OCC signal with one of these agreeing within 3 candles: 894 trades, 63% won,
+   profit factor 1.80 (2.46 first half, 1.39 second); grade A without one: 3,820 trades, 61%, 1.45 (1.59 / 1.30). */
+var PAT_OK={double:1,emacross:1,diverg:1};
+function patName(p,side){const u=side===1;return p==='double'?(u?'double bottom':'double top'):p==='emacross'?'EMA 20/50 cross '+(u?'up':'down'):p==='diverg'?(u?'bullish':'bearish')+' RSI divergence':p==='squeeze'?'squeeze breakout '+(u?'up':'down'):p==='breakout'?'20-candle breakout '+(u?'up':'down'):p==='engulf'?(u?'bullish':'bearish')+' engulfing':p==='hammer'?(u?'hammer':'shooting star'):p==='pullback'?'pullback to the 20-EMA':'trend flip '+(u?'up':'down')}
+function patVote(H4,trend,now){
+  let F=H4;while(F.length&&F[F.length-1].t+TFS['4h']>now)F=F.slice(0,-1);const lf=F.length-1;if(lf<130)return{k:'Pattern scanner',d:0,t:'Pattern scanner: not enough 4h history'};
+  const c=F.map(b=>b.c),ev=patternEvents(F,lf,lf-3,{c,A:atr(F,14),e20:ema(c,20),e50:ema(c,50),e200:ema(c,200),R:rsi(c,14),d:stDir(F,CFG.stLen,CFG.stMult),bb:boll(c)});
+  const ok=ev.filter(e=>PAT_OK[e.p]&&trend[F[e.i].t]===e.side),other=ev.filter(e=>e.p!=='flip'&&!(PAT_OK[e.p]&&trend[F[e.i].t]===e.side));
+  const say=L=>L.map(e=>patName(e.p,e.side)+' ('+(lf-e.i?(lf-e.i)+' candle'+(lf-e.i===1?'':'s')+' ago':'last candle')+')').join(', ');
+  const up=ok.some(e=>e.side===1),dn=ok.some(e=>e.side===-1),d=up&&!dn?1:dn&&!up?-1:0;
+  return{k:'Pattern scanner',d,pat:ok.map(e=>e.p),t:'Pattern scanner (4h): '+(ok.length?say(ok)+(d?' — a tested pattern, with BTC\'s trend':' — tested patterns on both sides, so no vote'):'no tested pattern in the last 4 candles')+(other.length?'. Seen but not counted (no edge in the replay, or against BTC): '+say(other.slice(0,4)):'')}}
+/* what the other tools say, from the candles given (the last candle may still be forming) */
+function judges(H1,H4,D1,btcNow,now,X){
+  const px=H4[H4.length-1].c,J=[];now=now||Date.now();
+  J.push({k:'BTC trend',d:btcNow,t:'BTC 4h trend is '+(btcNow>0?'up':'down')});
+  if(X&&X.trend){try{J.push(patVote(H4,X.trend,now))}catch(e){J.push({k:'Pattern scanner',d:0,t:'Pattern scanner: could not be read'})}}
+  const m=[occSide(H1,TFS['1h']),occSide(H4,TFS['4h']),occSide(D1,TFS['1d'])],mAll=m[0]&&m[0]===m[1]&&m[1]===m[2]?m[0]:0;
+  J.push({k:'MTF',d:mAll,m,t:'MTF sides 1h / 4h / 1D: '+m.map(x=>x>0?'LONG':x<0?'SHORT':'–').join(' / ')+(mAll?'':' (not all the same, so no vote)')});
+  let F=H4;while(F.length&&F[F.length-1].t+TFS['4h']>now)F=F.slice(0,-1);
+  const n=F.length,E=ema(F.map(b=>b.c),20),A=hpAtr(F,14);let pat=null;for(let i=n-3;i<n;i++){const s=hpShape(F,i,E);if(s)pat={...s,bars:n-1-i}}
+  J.push({k:'Hammer / star',d:pat?pat.dir:0,t:pat?pat.k+' '+pat.bars+' candle'+(pat.bars===1?'':'s')+' ago on 4h':'no hammer or shooting star in the last 3 candles'});
+  let ew=null;try{ew=hpElliott(F,A,px)}catch(e){}
+  J.push({k:'Elliott next',d:ew&&!ew.none?ew.nextDir:0,t:ew&&!ew.none?'Elliott scenario: in wave '+ew.inW+', next wave '+ew.next+' points '+(ew.nextDir>0?'up':'down')+' (wrong beyond '+fmt(ew.inv)+')':'Elliott: no clear count'});
+  const sr=srLevels(H4,D1);let sd=0,st='no strong level within 2% of the price';
+  if(sr){const a=sr.sup&&Math.abs(sr.sup.dist)<=2,b=sr.res&&Math.abs(sr.res.dist)<=2;
+    if(a&&!b){sd=1;st='at strong support '+fmt(sr.sup.p)+' ('+sr.sup.dist.toFixed(1)+'%)'}else if(b&&!a){sd=-1;st='at strong resistance '+fmt(sr.res.p)+' (+'+sr.res.dist.toFixed(1)+'%)'}else if(a&&b)st='squeezed between strong support and resistance'}
+  J.push({k:'Support / resistance',d:sd,t:st});
+  let pd=0,pt='Prophet-style forecast: not available';try{const fc=hpProphet(F.slice(-200),TFS['4h'],24),ch=(fc.end.px/px-1)*100;pd=ch>1?1:ch<-1?-1:0;pt='Prophet-style forecast for the next 4 days: '+(ch>=0?'+':'')+ch.toFixed(1)+'%'+(pd?'':' (under 1%, so no vote)')}catch(e){}
+  J.push({k:'Prophet forecast',d:pd,t:pt});
+  if(X){const q=X.liq,usd=v=>'$'+(v>=1e6?(v/1e6).toFixed(1)+'M':Math.round(v/1e3)+'K');let ld=0,lt='Liquidations today: none recorded for this coin';
+    if(q&&q.l+q.s>0){ld=q.l+q.s<50000?0:q.s>2*q.l?1:q.l>2*q.s?-1:0;lt='Liquidations today: longs '+usd(q.l)+', shorts '+usd(q.s)+(ld>0?' — shorts are being forced out (price pushed up)':ld<0?' — longs are being forced out (price pushed down)':' — no clear side')}
+    J.push({k:'Liquidations',d:ld,t:lt});
+    J.push({k:'ETF flows',d:X.etf?X.etf.d:0,t:X.etf?X.etf.t:'ETF flows: not available'})}
+  return J}
+function analyse(sym,H1,H4,D1,trend,btcNow,X){
+  const px=H4[H4.length-1].c,J=judges(H1,H4,D1,btcNow,0,X);
+  const every=signalsFor(sym,H4,trend,'4h'),sigs=every.filter(s=>s.open),sig=sigs[sigs.length-1]||null;
+  /* finished signals with their grade, for the record shown on Final signals */
+  const past=every.filter(s=>!s.open).map(s=>{const g=X&&X.gap?X.gap[s.t-TFS['4h']]:null;return[s.re?'C':(g!=null&&g*s.side>=1)?'B':'A',+s.r.toFixed(3),s.t]});
+  const side=sig?sig.side:0;let f=0,ag=0;if(side)J.forEach(j=>{if(j.d===side)f++;else if(j.d===-side)ag++});
+  /* fresh = still possible to enter: opened within the last 2 candles, no target hit yet, price within a quarter of the stop distance of the entry (the same rule as Golden Signals) */
+  const fresh=!!sig&&!sig.hit&&Date.now()-sig.t<=2*TFS['4h']&&Math.abs(px-sig.entry)<=0.25*sig.R,first=!!sig&&!sig.re;
+  /* OCC grade (2026-12-07), the same as OCC Signals: A = a trend flip while BTC's trend is still young (its 20-EMA less than
+     1 ATR past its 50-EMA) - profit factor 1.51 in the replay; B = a flip when BTC's trend is already old - 0.85, it lost;
+     C = a re-entry - 0.98, no edge. */
+  const gp=sig&&X&&X.gap?X.gap[sig.t-TFS['4h']]:null,occ=!sig?'':sig.re?'C':(gp!=null&&gp*side>=1)?'B':'A';
+  const pj=J.filter(j=>j.k==='Pattern scanner')[0],pat=!!(pj&&side&&pj.d===side),fo=f-(pat?1:0);
+  /* Boss grades (2026-12-07): the two things that were measured to matter come first - the OCC grade and a tested pattern
+     agreeing - and the other tools' votes are counted on top.
+     Diamond = fresh + OCC grade A + the pattern scanner agrees + the chosen number of the 8 other tools agree, at most 1 against.
+     Gold    = fresh + OCC grade A (the kind of signal that made money on its own).
+     Weak    = an open signal of grade B or C: shown, never promoted. */
+  const need=+ls('occ_boss_need','2')||2,ok=fresh||ls('occ_boss_fresh','1')!=='1';
+  const grade=!sig?'':!ok?'late':occ!=='A'?'sig':(pat&&fo>=need&&ag<=1)?'dia':'gold';
+  return{sym,px,sig,side,J,f,ag,grade,fresh,first,occ,pat,fo,past}}
+async function load(){if(BUSY)return;BUSY=true;ERR=0;$('stat').textContent='Reading the market...';
+  try{const list=await coinList(),btc=await kl('BTC','4h',500),c=btc.map(b=>b.c),e20=ema(c,20),e50=ema(c,50),trend={};btc.forEach((b,i)=>{trend[b.t]=e20[i]>e50[i]?1:-1});
+    const bA=atr(btc,14),GAP={};btc.forEach((b,i)=>{GAP[b.t]=bA[i]>0?(e20[i]-e50[i])/bA[i]:0});
+    const btcNow=trend[btc[btc.length-1].t],out=[];let i=0,done=0;
+    let LIQ={},ETF=null;try{LIQ=(await (await fetch('/liq-today')).json()).coins||{}}catch(e){}
+    try{const E=await (await fetch('/etf-flows')).json();let sum=0,n=0,day='';(E.funds||[]).forEach(f=>{if(f.asset!=='BTC'||!f.h||!f.h.length)return;const x=f.h[f.h.length-1];if(Date.now()-Date.parse(x.d)>6*864e5)return;sum+=x.f;n++;if(x.d>day)day=x.d});
+      if(n)ETF={d:Math.abs(sum)<2e7?0:sum>0?1:-1,t:'Bitcoin ETF flows (latest day, '+n+' funds, to '+day+'): '+(sum>=0?'+':'-')+'$'+(Math.abs(sum)/1e6).toFixed(0)+'M'+(Math.abs(sum)<2e7?' — too small to vote':sum>0?' — money coming in':' — money leaving')}}catch(e){}
+    const work=async()=>{while(i<list.length){const sym=list[i++];try{const[H1,H4,D1]=await Promise.all([kl(sym,'1h',300),sym==='BTC'?btc:kl(sym,'4h',500),kl(sym,'1d',400)]);if(H4.length>80&&Date.now()-H4[H4.length-1].t<3*864e5)out.push(analyse(sym,H1,H4,D1,trend,btcNow,{liq:LIQ[sym+'USDT'],etf:ETF,trend,gap:GAP}))}catch(e){ERR++}
+      done++;$('stat').textContent='Reading the market... '+done+' / '+list.length}};
+    await Promise.all(Array.from({length:6},work));
+    const rk={dia:0,gold:1,sig:2,late:3,'':4};ROWS=out.sort((a,b)=>rk[a.grade]-rk[b.grade]||(b.f-b.ag)-(a.f-a.ag)||a.sym.localeCompare(b.sym));AT=Date.now();BTCNOW=btcNow;paint();if(EMBED)shareRows();else alertNew()}
+  catch(e){$('stat').textContent='Could not read the market: '+e.message+'. Will try again.'}
+  BUSY=false}
+/* colours (2026-12-07): LONG is always green and SHORT always red, whatever the signal's side; a small tick or cross says
+   whether that tool agrees with the open signal */
+function v(j,side){const c=j.d>0?'y':j.d<0?'n':'o',w=j.d>0?'LONG':j.d<0?'SHORT':'–',m=side&&j.d?(j.d===side?' <small class="dim" title="agrees with the signal">✓</small>':' <small class="dim" title="against the signal">✗</small>'):'';return '<span class="v '+c+'" title="'+esc(j.t)+'">'+w+'</span>'+m}
+function card(r){const s=r.sig,L=s.side>0,age=Math.round((Date.now()-s.t)/36e5),next=s.tps[Math.min(s.hit,s.tps.length-1)];
+  return '<div class="card '+r.grade+'"><h3>'+(r.grade==='dia'?'💎':'🥇')+' '+r.sym+' <span class="pill '+(L?'L':'S')+'">'+(L?'LONG':'SHORT')+'</span><span class="pill" title="OCC grade: A = flip while BTC\'s trend is young (made money in the replay) · B = late flip (lost) · C = re-entry (no edge)" style="margin-left:6px;border:1px solid var(--line)">grade '+r.occ+'</span>'+(r.pat?'<span class="pill" style="margin-left:4px;color:var(--dia);border:1px solid var(--dia)">pattern ✓</span>':'')+'<span class="dim" style="font-weight:400;font-size:12px;margin-left:auto">'+r.f+' for · '+r.ag+' against</span></h3>'+
+   '<div class="lv"><div><small>Price now</small><b>'+fmt(r.px)+'</b></div><div title="The price when the OCC signal opened. It is a record of where the signal started, not an order waiting to be filled."><small>Signal opened at</small>'+fmt(s.entry)+'</div><div><small>Stop</small><span class="neg">'+fmt(s.stop)+'</span></div><div><small>'+(s.hit?'Next target (T'+(s.hit+1)+')':'Target 1')+'</small><span class="pos">'+fmt(next)+'</span></div></div>'+
+   '<div class="dim">OCC signal opened '+age+' h ago'+(s.re?' (re-entry)':' (first signal)')+(r.fresh?' · <b class="pos">still fresh</b>':' · <b class="neg">entry already passed</b>')+' · '+(s.hit?s.hit+' target'+(s.hit>1?'s':'')+' already hit, stop at entry':'no target hit yet')+' · '+((r.px/s.entry-1)*s.side>=0?'<span class="pos">the signal is '+Math.abs((r.px/s.entry-1)*100).toFixed(2)+'% in profit':'<span class="neg">the price has moved '+Math.abs((r.px/s.entry-1)*100).toFixed(2)+'% against the signal since it opened (the market is now '+(s.side>0?'below':'above')+' the opening price)')+'</span></div>'+
+   '<ul class="j">'+r.J.map(j=>'<li><span class="v '+(!j.d?'o':j.d===s.side?'y':'n')+'">'+(!j.d?'–':j.d===s.side?'✓':'✗')+'</span> <b>'+j.k+':</b> '+esc(j.t)+'</li>').join('')+'</ul></div>'}
+function paint(){const D=ROWS.filter(r=>r.grade==='dia'),G=ROWS.filter(r=>r.grade==='gold'),need=+ls('occ_boss_need','2')||2,late=ROWS.filter(r=>r.grade==='late').length;
+  $('dia').innerHTML=D.map(card).join('')||'<div class="dim">No diamond right now: no fresh grade A OCC signal has a tested pattern agreeing plus '+need+' of the other tools. '+(late?late+' signal'+(late>1?'s are':' is')+' already running and too late to enter (see the table). ':'')+'That is normal — a diamond is meant to be rare.</div>';
+  $('gold').innerHTML=G.map(card).join('')||'<div class="dim">None right now.</div>';
+  $('all').innerHTML=ROWS.map(r=>{const s=r.sig,g={dia:'<b style="color:var(--dia)">💎 Diamond</b>',gold:'<b style="color:var(--gold)">🥇 Gold</b>',sig:'<span class="dim">weak — OCC grade '+(r.occ||'?')+(r.occ==='B'?' (late flip)':r.occ==='C'?' (re-entry)':'')+'</span>',late:'<span class="dim">⏱ passed — too late</span>','':'<span class="dim">no signal</span>'}[r.grade],side=r.side;
+    return '<tr><td><b>'+r.sym+'</b></td><td>'+fmt(r.px)+'</td><td>'+g+'</td><td>'+(s?'<span class="pill '+(side>0?'L':'S')+'">'+(side>0?'LONG':'SHORT')+'</span> <small class="dim">grade '+r.occ+' · entry '+fmt(s.entry)+'</small>':'<span class="dim">–</span>')+'</td>'+r.J.map(j=>'<td>'+v(j,side)+(j.k==='MTF'?' <small class="dim">'+j.m.map(x=>x>0?'L':x<0?'S':'–').join('·')+'</small>':'')+'</td>').join('')+'<td>'+(s?r.f+' / '+r.ag:'<span class="dim">–</span>')+'</td></tr>'}).join('');
+  $('stat').textContent='Updated '+new Date(AT).toLocaleTimeString()+' · '+ROWS.length+' coins read'+(ERR?' ('+ERR+' could not be read)':'')+' · '+ROWS.filter(r=>r.sig).length+' open OCC signals ('+late+' already passed) · '+D.length+' diamond · '+G.length+' gold'}
+/* alerts: one per new diamond, none on the first read */
+function alertOn(){return ls('occ_boss_alert','0')==='1'}
+function goldOn(){return ls('occ_boss_alert_gold','1')==='1'}
+function bell(){$('bell').textContent=alertOn()?'🔔 Alerts on':'🔕 Alerts off';$('bell').className=alertOn()?'on':'';$('alSel').value=goldOn()?'1':'0'}
+function alertNew(){let S;try{S=JSON.parse(ls('occ_boss_seen','null'))}catch(e){S=null}const first=!S;S=S||{};const now=Date.now();
+  ROWS.filter(r=>r.grade==='dia'||r.grade==='gold').forEach(r=>{const dia=r.grade==='dia',id=(dia?'':'g:')+r.sig.id;if(S[id])return;if(!dia&&S[r.sig.id])return;S[id]=now;if(first||!alertOn()||(!dia&&!goldOn()))return;
+    const msg=(r.side>0?'LONG':'SHORT')+' at '+fmt(r.px)+' · entry '+fmt(r.sig.entry)+' · stop '+fmt(r.sig.stop)+' · '+r.f+' tools agree, '+(r.ag?r.ag:'none')+' against';
+    try{if(window.Notification&&Notification.permission==='granted')new Notification((dia?'💎 OCC Boss diamond: ':'🥇 OCC Boss gold: ')+r.sym,{body:msg,icon:'boss_logo.svg'})}catch(e){}});
+  Object.keys(S).forEach(k=>{if(now-S[k]>14*864e5)delete S[k]});lsSet('occ_boss_seen',JSON.stringify(S))}
+$('bell').onclick=async()=>{if(alertOn())lsSet('occ_boss_alert','0');else{try{if(window.Notification&&Notification.permission!=='granted')await Notification.requestPermission()}catch(e){}lsSet('occ_boss_alert','1')}bell()};
+function rfSec(){const x=+ls('occ_refresh_sec','60')||60;return x>=30&&x<=600?x:60}
+$('rfSel').innerHTML=[[30,'30 sec'],[60,'1 min'],[90,'1 min 30 sec'],[120,'2 min'],[300,'5 min']].map(o=>'<option value="'+o[0]+'"'+(rfSec()===o[0]?' selected':'')+'>auto-refresh '+o[1]+'</option>').join('');
+$('rfSel').onchange=e=>lsSet('occ_refresh_sec',e.target.value);
+$('listSel').value=ls('occ_boss_list','MY');$('listSel').onchange=e=>{lsSet('occ_boss_list',e.target.value);load()};
+$('freshSel').value=ls('occ_boss_fresh','1');$('freshSel').onchange=e=>{lsSet('occ_boss_fresh',e.target.value);load()};
+$('needSel').value=ls('occ_boss_need','2');$('needSel').onchange=e=>{lsSet('occ_boss_need',e.target.value);load()};
+$('alSel').onchange=e=>{lsSet('occ_boss_alert_gold',e.target.value)};$('reBtn').onclick=load;bell();load();setInterval(()=>{if(!BUSY&&Date.now()-AT>=rfSec()*1e3)load()},5e3);
+</script></body></html>

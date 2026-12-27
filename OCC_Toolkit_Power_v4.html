@@ -16944,7 +16944,26 @@ function trSplitMixedOnce(){ try{
   try{ occEvent('ACCOUNT','split by engine',null,'info',n+' position(s) merged across engines split into '+parts+', one per engine — same entry, same total P&L; one engine can no longer close the others'); }catch(e){}
 }catch(e){ console.error('[split mixed]',e); } }
 setTimeout(trSplitMixedOnce, 4000);
+/* One side per coin (2026-12-28, "order mixed between long and short"). The auto-cancel switch only acted while the Paper
+   trade page was on screen, so engines stacked longs and shorts on one coin the rest of the time. With that switch on,
+   an engine's NEW order is now refused at the save itself when the coin already has the other side waiting or open.
+   Orders you place yourself and hedge legs are never refused, and nothing already waiting is removed here. */
+const oneSideAt={};
+function trOneSide(t){
+  if(localStorage.getItem('occ_conflict_auto')!=='1'||!t||!Array.isArray(t.pending)||!t.pending.length)return;
+  const eng=o=>/^(occ-(?!hedge)|SHORTLIST \(|VIP AUTO|SWING)/.test(String(o.src||''));
+  const old=new Set(trLoad().pending.map(o=>o.id)), kept=t.pending.filter(o=>old.has(o.id)||!eng(o)), drop=new Set();
+  const held=kept.concat((t.open||[]).filter(p=>!/^occ-hedge\|/.test(String(p.src||''))));
+  for(let i=t.pending.length-1;i>=0;i--){ const o=t.pending[i]; if(old.has(o.id)||!eng(o))continue;   /* oldest first */
+    if(held.some(x=>x.sym===o.sym&&x.dir!==o.dir))drop.add(o.id); else held.push(o); }
+  if(!drop.size)return;
+  t.pending.filter(o=>drop.has(o.id)).forEach(o=>{ const k=o.sym+o.dir+String(o.src).split('|')[0]; if(Date.now()-(oneSideAt[k]||0)<6*3600e3)return; oneSideAt[k]=Date.now();
+    try{occEvent('PLACE',o.src,o.sym,'info','not placed — '+o.dir+' refused, this coin already has the '+(o.dir==='LONG'?'SHORT':'LONG')+' side')}catch(e){} });
+  t.pending=t.pending.filter(o=>!drop.has(o.id));
+}
+window.__trOneSide=trOneSide;
 function trSave(t){try{trMerge(t)}catch(e){console.error('[position merge]',e)}
+  try{trOneSide(t)}catch(e){console.error('[one side]',e)}
   if(window.__trBlocked){ try{toast('⚠ Not saved — the paper account is paused after a read error (Import everything restores it)')}catch(e){} return; }
   try{localStorage.setItem(nsKey(TR_KEY),JSON.stringify(trCompact(t)))}catch(e){ try{toast('⚠ The paper account could not be saved: '+(e&&e.name==='QuotaExceededError'?'browser storage is full':e&&e.message||e))}catch(x){} }}
 /* the Merge / Separate switch on the open-positions table; choosing Merge folds
@@ -26967,17 +26986,22 @@ function gpView(){
 let chSym='BTCUSDT',chHz='short',chK=[],chBusy=false,chErr='',chAt=0,
     chOv={ema:true,sr:true,vol:true,orders:true,pat:true,plan:true,piv:true},chPivK=3,chPMKey='',chPMVal=null,chCross=null,chBars=180,chHandles=[],chDrag=null,chScale=null;
 
-async function chLoad(){
-  if(chBusy)return; chBusy=true;chErr='';
-  if(mode==='chart')$('view').innerHTML=chView();
+async function chLoad(quiet){
+  if(chBusy)return; chBusy=true;chErr='';const sy0=chSym,hz0=chHz;
+  if(mode==='chart'&&quiet!==true)$('view').innerHTML=chView();
   try{
     const H=HORIZONS[chHz]||HORIZONS.short;
-    const raw=await klinesAny(chSym,H.interval,Math.min(1000,chBars+260));
+    const raw=await klinesAny(chSym,H.interval,Math.min(1000,Math.max(460,chBars+260)));
     if(!Array.isArray(raw)||!raw.length){chErr='No candles came back for '+chSym+' on '+H.interval+'.';}
     else chK=raw.map(r=>({t:r[0],o:+r[1],h:+r[2],l:+r[3],c:+r[4],v:+r[5]}));
     chAt=Date.now();
   }catch(e){chErr='Could not reach the exchange: '+(e&&e.message||e)}
   chBusy=false;
+  if(sy0!==chSym||hz0!==chHz){chK=[];return chLoad()}   /* coin or timeframe changed while loading */
+  if(mode==='chart'&&quiet!==true){$('view').innerHTML=chView();chPaint()}
+  try{await chvFor(sy0)}catch(e){console.error('chart verdict',e)}
+  if(sy0!==chSym||chBusy)return;
+  if(quiet===true&&(typing()||chDrag))return;
   if(mode==='chart'){$('view').innerHTML=chView();chPaint()}
 }
 
@@ -27038,34 +27062,82 @@ function chvReadOne(sym, tf, k){   /* the chart's own functions read chK / chHz 
   const s0 = [chK, chHz, chSym]; let R = null, V = null, P = null;
   chK = k; chHz = tf; chSym = sym;
   try{ R = chRead(); V = R && chVerdict(R); P = V && chPlan(R, V); }catch(e){} finally{ chK = s0[0]; chHz = s0[1]; chSym = s0[2]; }
-  return { tf, V, P };
+  return { tf, V, P, R };
+}
+/* ONE verdict per coin (2026-12-25, "too much contradiction"). The page's big call and the auto-placer both come from
+   here, so they cannot disagree: 2+ of 15m/1h/4h/1d strongly one way, and no timeframe leaning (60%+) the other way.
+   Anything else is WAIT, with the reason in words. */
+function chvDecide(res, C){
+  C = C || chvCfg(); const ok = r => r.V && r.V.spoke >= C.minSpoke, is = d => r => ok(r) && r.V.dir === d;
+  const S = d => res.filter(r => is(d)(r) && r.V.conf >= C.minConf), A = d => res.filter(r => r.V && r.V.spoke >= 2 && r.V.dir === d && r.V.conf >= 0.6);   /* opposition counts even from a timeframe with few readings */
+  const sL = S('LONG'), sS = S('SHORT'), aL = A('LONG'), aS = A('SHORT'), nm = a => a.map(r => H_IV(r.tf)).join(', ');
+  let dir = null, why;
+  if (sL.length >= C.need && !aS.length){ dir = 'LONG'; why = nm(sL) + ' strongly agree and no timeframe leans short'; }
+  else if (sS.length >= C.need && !aL.length){ dir = 'SHORT'; why = nm(sS) + ' strongly agree and no timeframe leans long'; }
+  else if (res.length < C.need) why = 'not enough candles to compare timeframes';
+  else if (aL.length && aS.length) why = 'timeframes disagree: ' + nm(aL) + ' lean long, ' + nm(aS) + ' lean short';
+  else why = 'not enough strong agreement: ' + C.need + ' strong timeframes are needed, there ' + (Math.max(sL.length, sS.length) === 1 ? 'is 1' : 'are ' + Math.max(sL.length, sS.length));
+  return { dir, call: dir || 'WAIT', why, rows: res, strong: dir ? S(dir) : [] };
+}
+async function chvReadCoin(sym){ const res = [];
+  for (const tf of CHV_TFS){ const H = HORIZONS[tf]; if (!H) continue;
+    let raw = null; try{ raw = await klinesAny(sym, H.interval, 460); }catch(e){}
+    if (!Array.isArray(raw) || raw.length < 60) continue;
+    res.push(chvReadOne(sym, tf, raw.slice(0, -1).map(r => ({ t: r[0], o: +r[1], h: +r[2], l: +r[3], c: +r[4], v: +r[5] }))));   /* closed candles only */
+  } return res; }
+let chvNow = null;   /* the verdict for the coin on the chart */
+async function chvFor(sym){ const res = await chvReadCoin(sym); if (sym === chSym) chvNow = Object.assign({ sym, at: Date.now() }, chvDecide(res)); }
+function chvCur(){ return chvNow && chvNow.sym === chSym ? chvNow : null; }
+/* One frozen reading of the closed candles, shared by the drawing, the figures below it and the Place button.
+   Before this the drawing re-planned on the live price every 1.5 s while the figures stayed as first loaded. */
+let chSnapV = null;
+function chSnap(){
+  if (chSnapV && chSnapV.k === chK && chSnapV.sym === chSym && chSnapV.hz === chHz) return chSnapV;
+  const k0 = chK, one = chvReadOne(chSym, chHz, k0.slice(-460, -1)); let R = null;
+  chK = k0.slice(0, -1); try{ R = chRead(); }finally{ chK = k0; }
+  if (R && one.R) Object.assign(R, { lv: one.R.lv, atr: one.R.atr, rsi: one.R.rsi, trend: one.R.trend, px: one.R.px });
+  chSnapV = { k: k0, sym: chSym, hz: chHz, at: Date.now(), R, V: one.V, P: one.P }; return chSnapV;
+}
+/* the trade levels are drawn only when they match the coin's verdict */
+function chPlanShown(){ const D = chvCur(), P = chSnap().P; return D && P && D.dir === P.dir ? P : null; }
+function chvNote(){ const D = chvCur(); return D ? '<div class="cmdsub" style="margin-top:6px"><b>This is one reading, not the call.</b> The call for this coin is <b>' + D.call + '</b> (top of the page).</div>' : ''; }
+function chMixCard(){ const P=trLoad().pending.filter(o=>o.sym===chSym), L=P.filter(o=>o.dir==='LONG').length, S=P.length-L, nm=chSym.replace('USDT','');
+  if(!L||!S)return '';
+  return '<div class="cmdcard" id="cm_mix" style="margin-bottom:10px;border-color:var(--warn);display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="flex:1 1 260px"><b>'+nm+' has waiting orders on both sides:</b> <b class="pos">'+L+' long</b>, <b class="neg">'+S+' short</b>. Different engines placed them. Choose one side:</span>'
+    +'<button data-chkeep="LONG">Keep long only</button><button data-chkeep="SHORT">Keep short only</button><button data-chkeep="NONE">Cancel all '+P.length+'</button></div>'; }
+document.addEventListener('click',e=>{ const k=e.target&&e.target.dataset&&e.target.dataset.chkeep; if(!k)return;
+  const sy=chSym, t=trLoad(), out=t.pending.filter(o=>o.sym===sy&&o.dir!==k), nm=sy.replace('USDT',''); if(!out.length)return;
+  if(!confirm('Cancel '+out.length+' waiting '+(k==='NONE'?'':(k==='LONG'?'SHORT ':'LONG '))+'order(s) on '+nm+'?\n\nNothing has filled, so nothing is won or lost. Open positions are not touched.'))return;
+  const ids=new Set(out.map(o=>o.id)); t.pending=t.pending.filter(o=>!ids.has(o.id)); trSave(t);
+  toast('Cancelled '+out.length+' waiting order(s) on '+nm); $('view').innerHTML=chView(); chPaint(); });
+function chvCard(){ const D = chvCur(), nm = chSym.replace('USDT', '');
+  if (!D) return '<div class="cmdcard" style="margin-bottom:10px"><h3>' + nm + ': long or short?</h3><div class="cmdsub">Checking 15m, 1h, 4h and 1d…</div></div>';
+  const cl = d => d === 'LONG' ? 'var(--long)' : d === 'SHORT' ? 'var(--short)' : 'var(--warn)';
+  return '<div class="cmdcard" id="cm_verdict" style="margin-bottom:10px;border:2px solid ' + cl(D.dir) + '"><div style="display:flex;gap:18px;align-items:center;flex-wrap:wrap">'
+    + '<div style="font:800 32px var(--mono);color:' + cl(D.dir) + '">' + nm + ': ' + D.call + '</div>'
+    + '<div style="flex:1 1 260px"><div>' + D.why + '.</div><div class="dim" style="font-size:11px;margin-top:3px">' + (D.dir ? 'Auto-place uses this same call.' : 'Auto-place does not open this coin on a WAIT.') + ' A market reading, not advice · ' + new Date(D.at).toLocaleTimeString() + '</div></div>'
+    + '<div style="display:flex;gap:6px;flex-wrap:wrap">' + D.rows.map(r => { const V = r.V, d = V && V.spoke ? (V.conf >= 0.6 ? V.dir : 'MIXED') : '–';
+        return '<span style="border:1px solid var(--line);border-radius:8px;padding:5px 9px;font:12px var(--mono);text-align:center">' + H_IV(r.tf) + '<br><b style="color:' + (d === 'LONG' || d === 'SHORT' ? cl(d) : 'var(--dim)') + '">' + d + (V && V.spoke ? ' ' + V.agree + '/' + V.spoke : '') + '</b></span>'; }).join('') + '</div></div></div>';
 }
 async function chvRun(force){
   const C = chvCfg(); if ((!C.on && !force) || chvBusy) return chvLast;
   if (typeof autoPlaceOn === 'function' && !autoPlaceOn()){ chvLast = { at: Date.now(), placed: [], why: 'the global Auto-place switch is off' }; return chvLast; }
   if (typeof entriesPaused === 'function' && entriesPaused()){ chvLast = { at: Date.now(), placed: [], why: 'new entries are paused (⏸)' }; return chvLast; }
-  chvBusy = true; const placed = [], seen = [];
+  chvBusy = true; const placed = [], seen = [], calls = { LONG: [], SHORT: [], WAIT: [] };
   try{
     const coins = (myCoinList() || []).map(x => String(x).toUpperCase()).map(x => /USDT$/.test(x) ? x : x + 'USDT').slice(0, C.maxCoins);
     for (const sym of coins){
-      const res = [];
-      for (const tf of CHV_TFS){ const H = HORIZONS[tf]; if (!H) continue;
-        let raw = null; try{ raw = await klinesAny(sym, H.interval, 460); }catch(e){}
-        if (!Array.isArray(raw) || raw.length < 60) continue;
-        res.push(chvReadOne(sym, tf, raw.slice(0, -1).map(r => ({ t: r[0], o: +r[1], h: +r[2], l: +r[3], c: +r[4], v: +r[5] }))));   /* closed candles only */
-      }
-      const strong = res.filter(r => r.V && (r.V.dir === 'LONG' || r.V.dir === 'SHORT') && r.V.conf >= C.minConf && r.V.spoke >= C.minSpoke);
-      const nL = strong.filter(r => r.V.dir === 'LONG').length, nS = strong.filter(r => r.V.dir === 'SHORT').length;
-      const dir = nL >= C.need && nS === 0 ? 'LONG' : nS >= C.need && nL === 0 ? 'SHORT' : null;
-      seen.push(sym.replace('USDT', '') + ' ' + (dir || (nL + 'L/' + nS + 'S')));
+      const D = chvDecide(await chvReadCoin(sym), C), dir = D.dir, strong = D.strong, nm = sym.replace('USDT', '');
+      calls[D.call].push(nm);
       if (!dir) continue;
       const pick = strong.find(r => r.V.dir === dir && r.P && r.P.dir === dir && r.P.t2);   /* shortest agreeing timeframe with a plan */
       if (!pick) continue;
-      if (!C.on){ seen.push('  → would place ' + dir + ' ' + sym.replace('USDT', '') + ' at ' + price(pick.P.entry) + ' (auto-place is OFF)'); continue; }   /* "Check now" with the switch off only reports */
+      if (!C.on){ seen.push('would place ' + dir + ' ' + sym.replace('USDT', '') + ' at ' + price(pick.P.entry) + ' (auto-place is OFF)'); continue; }   /* "Check now" with the switch off only reports */
       const P = pick.P, t = trLoad();
       if ((t.open || []).concat(t.pending || []).some(o => o.sym === sym && (/^occ-chart\|/.test(String(o.src || '')) || o.dir === dir))) continue;
+      if ((t.open || []).concat(t.pending || []).some(o => o.sym === sym && o.dir !== dir)){ seen.push(nm + ' not placed: another engine already has the opposite side'); continue; }
       const c = { sym, side: dir, entry: P.entry, sl: P.stop, tp: P.t2.p };
-      const rc = riskCheck(c); if (!rc.ok){ seen.push('  ' + sym.replace('USDT', '') + ' refused: ' + (rc.fail || []).join('; ')); continue; }
+      const rc = riskCheck(c); if (!rc.ok){ seen.push(nm + ' refused: ' + (rc.fail || []).join('; ')); continue; }
       t.pending.unshift({ id: Date.now() + Math.random(), sym, dir, limit: P.entry, margin: restMargin(c), lev: trLev, sl: P.stop, tp: P.t2.p,
         placedAt: Date.now(), src: 'occ-chart|' + H_IV(pick.tf), why: strong.filter(r => r.V.dir === dir).map(r => H_IV(r.tf) + ' ' + Math.round(r.V.conf * 100) + '%').join(' · ') });
       trSave(t); placed.push(dir + ' ' + sym.replace('USDT', '') + ' at ' + price(P.entry) + ' (' + strong.filter(r => r.V.dir === dir).map(r => H_IV(r.tf)).join('+') + ')');
@@ -27073,7 +27145,7 @@ async function chvRun(force){
     }
   }finally{ chvBusy = false; }
   const would = seen.filter(x => /would place/.test(x)).length;
-  chvLast = { at: Date.now(), placed, seen, why: placed.length ? '' : would ? 'auto-place is OFF — ' + would + ' would have been placed' : 'no coin had 2+ timeframes agreeing strongly' };
+  chvLast = { at: Date.now(), placed, seen, calls, why: placed.length ? '' : would ? 'auto-place is OFF — ' + would + ' would have been placed' : calls.LONG.length + calls.SHORT.length ? 'nothing new to place' : 'every coin is on WAIT' };
   if (placed.length){ try{ toast('📈 Chart vote placed ' + placed.length + ': ' + placed.join(', ')); }catch(e){} }
   return chvLast;
 }
@@ -27082,8 +27154,8 @@ function chvPanel(){ const C = chvCfg(), L = chvLast;
   return `<div class="cmdcard" style="margin:10px 0;padding:8px 12px;font-size:12px"><b>🤖 Auto-place from the chart vote</b>
     <button class="mini${C.on ? ' btnlong' : ''}" data-chvtoggle="1" style="margin-left:8px">${C.on ? 'ON' : 'OFF'}</button>
     <button class="mini" data-chvrun="1" style="margin-left:4px">${chvBusy ? 'checking…' : 'Check now'}</button>
-    <span class="dim" style="margin-left:8px">★ My list · 15m, 1h, 4h, 1d · places when ${C.need}+ timeframes agree ${Math.round(C.minConf * 100)}%+ and none disagrees · every 15 min · not backtested</span>
-    ${L ? `<div class="dim" style="margin-top:4px">Last check ${new Date(L.at).toLocaleTimeString()}: ${L.placed && L.placed.length ? '<b class="pos">placed ' + L.placed.join(', ') + '</b>' : L.why}${L.seen && L.seen.length ? '<br><span style="font-size:11px">' + L.seen.join(' · ') + '</span>' : ''}</div>` : ''}</div>`; }
+    <span class="dim" style="margin-left:8px">★ My list · 15m, 1h, 4h, 1d · places when ${C.need}+ timeframes agree ${Math.round(C.minConf * 100)}%+ and none leans the other way · every 15 min · not backtested</span>
+    ${L ? `<div class="dim" style="margin-top:4px">Last check ${new Date(L.at).toLocaleTimeString()}: ${L.placed && L.placed.length ? '<b class="pos">placed ' + L.placed.join(', ') + '</b>' : L.why}${L.calls ? ['LONG', 'SHORT', 'WAIT'].map(d => '<div style="font-size:11px;margin-top:3px"><b class="' + (d === 'LONG' ? 'pos' : d === 'SHORT' ? 'neg' : '') + '">' + d + '</b> ' + (L.calls[d].join(', ') || 'none') + '</div>').join('') : ''}${L.seen && L.seen.length ? '<div style="font-size:11px;margin-top:3px">' + L.seen.join(' · ') + '</div>' : ''}</div>` : ''}</div>`; }
 document.addEventListener('click', e => { const d = e.target && e.target.dataset; if (!d) return;
   if (d.chvtoggle != null){ const C = chvCfg(); C.on = !C.on; chvSave(C);
     try{ occEvent('SETTINGS', 'chart vote auto-place', null, 'info', C.on ? 'ON — ★ My list, 4 timeframes, 2+ must agree' : 'OFF'); }catch(err){}
@@ -27267,10 +27339,12 @@ function chPlan(R,V){
 /* the chart pattern written out as a signal, under the chart */
 function chSigCard(){
   if(!chOv.pat||typeof PATSIG==='undefined'||chK.length<40)return '';
-  let R=null;try{R=chRead()}catch(e){return ''}
+  let R=null;try{R=chSnap().R}catch(e){return ''}
   if(!R||!R.pat)return `<div class="cmdcard" style="margin-top:10px"><h3>Pattern signal</h3><div class="cmdsub">No chart pattern on this timeframe right now, so no pattern signal.</div></div>`;
   const s=PATSIG.fromOcc(R.pat,chK[chK.length-1].c);if(!s)return '';
   const L=s.side==='LONG',col=L?'var(--long)':'var(--short)';
+  const D0=chvCur();   /* a pattern against the call is one line, not a second big signal */
+  if(!D0||D0.dir!==s.side)return `<div class="cmdcard" style="margin-top:10px"><h3>Pattern on this chart</h3><div class="cmdsub">${R.pat.name} leans ${s.side.toLowerCase()}${D0?', but the call for this coin is <b>'+D0.call+'</b>, so no pattern trade is shown':''}. It is counted as one reading below.</div></div>`;
   return `<div class="cmdcard" style="margin-top:10px;border-left:4px solid ${col}"><h3>Pattern signal — ${R.pat.name}</h3>
     <div style="font:700 18px var(--mono);color:${col}">${L?'▲ LONG':'▼ SHORT'}</div>
     <div class="cmdgrid" style="margin-top:6px">
@@ -27291,7 +27365,7 @@ function chPivPanel(){
 }
 function chPaint(){
   const cv=document.getElementById('cm_canvas'); if(!cv)return;
-  let R=null; try{R=chRead()}catch(e){return}
+  let R=null; try{R=chRead();const S=chSnap().R;if(R&&S)Object.assign(R,{lv:S.lv,atr:S.atr,pat:S.pat,px:S.px})}catch(e){return}   /* EMA and candles live; levels, pattern and plan from the shared snapshot */
   if(!R)return;
   const dpr=window.devicePixelRatio||1;
   const W=cv.clientWidth||900, Hh=cv.clientHeight||460;
@@ -27313,7 +27387,7 @@ function chPaint(){
   /* the levels near the window belong in the scale, or a level just off the top
      is silently cropped and the chart looks like it disagrees with the table */
   if(chOv.sr)R.lv.forEach(l=>{if(l.p>lo-R.atr*3&&l.p<hi+R.atr*3){lo=Math.min(lo,l.p);hi=Math.max(hi,l.p)}});
-  const PLAN=chOv.plan?chPlan(R,chVerdict(R)):null;
+  const PLAN=chOv.plan?chPlanShown():null;
   /* a stop drawn off the bottom of the chart is worse than no stop drawn */
   if(PLAN)[PLAN.entry,PLAN.stop,PLAN.t3.p].forEach(v=>{lo=Math.min(lo,v);hi=Math.max(hi,v)});
   /* pivot map: max high ↔ max low of the bars shown, the HH/HL/LH/LL chain and the projected next pivot */
@@ -27407,20 +27481,20 @@ function chPaint(){
      Note the field names: storage is t.pending / t.open — the previous version
      read t.orders / t.positions and so drew nothing at all. */
   chScale={lo,hi,padT,plotH,padL,padR,W};
-  chHandles=[];
+  chHandles=[]; const chTags=[];
   if(chOv.orders){
     try{
       const t=trLoad();
       const items=[];
       (t.pending||[]).filter(o=>o.sym===chSym).forEach(o=>{
         items.push({id:o.id,kind:'pending',field:'limit',p:o.limit,d:o.dir,lbl:'ORDER '+o.dir});
-        if(o.sl)items.push({id:o.id,kind:'pending',field:'sl',p:o.sl,d:o.dir,lbl:'SL'});
-        if(o.tp)items.push({id:o.id,kind:'pending',field:'tp',p:o.tp,d:o.dir,lbl:'TP'});
+        if(o.sl)items.push({id:o.id,kind:'pending',field:'sl',p:o.sl,d:o.dir,lbl:'SL of '+o.dir});
+        if(o.tp)items.push({id:o.id,kind:'pending',field:'tp',p:o.tp,d:o.dir,lbl:'TP of '+o.dir});
       });
       (t.open||[]).filter(o=>o.sym===chSym).forEach(o=>{
         items.push({id:o.id,kind:'open',field:'entry',p:o.entry,d:o.dir,lbl:'POSITION '+o.dir,fixed:true});
-        if(o.sl)items.push({id:o.id,kind:'open',field:'sl',p:o.sl,d:o.dir,lbl:'SL'});
-        if(o.tp)items.push({id:o.id,kind:'open',field:'tp',p:o.tp,d:o.dir,lbl:'TP'});
+        if(o.sl)items.push({id:o.id,kind:'open',field:'sl',p:o.sl,d:o.dir,lbl:'SL of '+o.dir});
+        if(o.tp)items.push({id:o.id,kind:'open',field:'tp',p:o.tp,d:o.dir,lbl:'TP of '+o.dir});
       });
       items.forEach(o=>{
         /* the one being dragged follows the mouse; everything else stays put */
@@ -27434,12 +27508,7 @@ function chPaint(){
         g.beginPath();g.moveTo(padL,y);g.lineTo(W-padR,y);g.stroke();g.setLineDash([]);
         /* the grab tag */
         const tag=(o.fixed?'':'⇕ ')+o.lbl+'  '+price(pp);
-        g.font='bold 10px ui-monospace,Menlo,monospace';
-        const tw=g.measureText(tag).width+10;
-        g.fillStyle=col;g.fillRect(W-padR-tw-4,y-8,tw,16);
-        g.fillStyle=C.bg;g.textAlign='left';g.fillText(tag,W-padR-tw+1,y);
-        g.font='10px ui-monospace,SFMono-Regular,Menlo,monospace';
-        g.globalAlpha=1;g.lineWidth=1;
+        chTags.push({tag,col,y,ty:y}); g.globalAlpha=1;g.lineWidth=1;
         if(!o.fixed)chHandles.push({...o,y});
       });
       window.__chHandles=chHandles;   /* debug/automation hook, same pattern as __indRead */
@@ -27477,6 +27546,15 @@ function chPaint(){
     const yo=Y(c.o),yc=Y(c.c);
     g.fillRect(x-bw/2,Math.min(yo,yc),bw,Math.max(1,Math.abs(yc-yo)));
   });
+  /* order tags last and spaced apart, so neither candles nor other tags cover them; a short line ties a moved tag to its price */
+  if(chTags.length){ const H=17; chTags.sort((a,b)=>a.y-b.y);
+    chTags.forEach((q,i)=>{ if(i)q.ty=Math.max(q.ty,chTags[i-1].ty+H); });
+    for(let i=chTags.length-1,mx=plotB-8;i>=0;i--){ chTags[i].ty=Math.min(chTags[i].ty,mx); mx=chTags[i].ty-H; }
+    g.font='bold 10px ui-monospace,Menlo,monospace'; g.textAlign='left';
+    chTags.forEach(q=>{ const tw=g.measureText(q.tag).width+10, x=W-padR-tw-16;
+      g.strokeStyle=q.col;g.lineWidth=1.3;g.beginPath();g.moveTo(x+tw,q.ty);g.lineTo(W-padR,q.y);g.stroke();
+      g.fillStyle=q.col;g.fillRect(x,q.ty-8,tw,16);g.fillStyle=C.bg;g.fillText(q.tag,x+5,q.ty); });
+    g.lineWidth=1;g.font='10px ui-monospace,SFMono-Regular,Menlo,monospace'; }
 
   /* the pattern, drawn as the detector actually found it. Every detector already
      returns its own geometry — the neckline it measured, the pivots it matched —
@@ -27526,7 +27604,7 @@ function chPaint(){
   }
 
   /* the pattern written as a trade: LONG or SHORT, entry, target, stop */
-  if(chOv.pat&&R.pat&&typeof PATSIG!=='undefined')try{const sg=PATSIG.fromOcc(R.pat,chK[chK.length-1].c);const mi=Math.max(...((R.pat.marks&&R.pat.marks.length)?R.pat.marks:[{i:chK.length-2}]).map(m=>m.i));if(sg)PATSIG.draw(g,sg,{Y,x0:X(mi-(chK.length-n)),plotW:W-padR,top:padT+18,fmt:price,up:C.up,dn:C.dn,fg:C.fg,bg:'rgba(10,14,20,.9)'})}catch(e){console.error('pattern signal',e)}
+  if(chOv.pat&&R.pat&&typeof PATSIG!=='undefined')try{const sg=PATSIG.fromOcc(R.pat,chK[chK.length-1].c);const mi=Math.max(...((R.pat.marks&&R.pat.marks.length)?R.pat.marks:[{i:chK.length-2}]).map(m=>m.i));if(sg&&chvCur()&&chvCur().dir===sg.side)PATSIG.draw(g,sg,{Y,x0:X(mi-(chK.length-n)),plotW:W-padR,top:padT+18,fmt:price,up:C.up,dn:C.dn,fg:C.fg,bg:'rgba(10,14,20,.9)'})}catch(e){console.error('pattern signal',e)}
   if(PM)try{PIVMAP.draw(g,PM,{X:i=>X(i-vOff),Y,start:vOff,end:chK.length-1,plotW:W-padR,mainH:plotB,fmt:price,up:C.up,dn:C.dn,gold:C.warn,text:C.fg,bg:'rgba(10,14,20,.88)'})}catch(e){console.error('pivot map draw',e)}
   /* the trade: risk shaded red from entry to stop, reward shaded green from entry
      to the first target, so the shape of the trade is visible before the numbers */
@@ -27598,7 +27676,7 @@ function chPaint(){
 }
 
 function chView(){
-  let R=null; try{R=chK.length?chRead():null}catch(e){chErr='Could not read those candles: '+(e&&e.message||e)}
+  let R=null; try{R=chK.length?chSnap().R:null}catch(e){chErr='Could not read those candles: '+(e&&e.message||e)}
   const mine=myCoinList();
   const opts=(()=>{
     const base=CMSYMS.length?CMSYMS.map(x=>x.symbol):[chSym];
@@ -27647,10 +27725,13 @@ function chView(){
   </div>
   ${cp?`<div class="banner" style="border-color:#e0b040"><b>This is not the ${cp[1]} price.</b> You opened the ${cp[0]}/${cp[1]} pair from the Pairs tab: every price on this chart is how much ${cp[1]} one ${cp[0]} costs (${px?price(px):'—'} ${cp[1]}). For normal dollar prices pick a coin in the Coin box, or: <button data-dchart="${cp[1]}USDT" style="font-size:11px;padding:3px 9px">${cp[1]} in USDT</button> <button data-dchart="${cp[0]}USDT" style="font-size:11px;padding:3px 9px">${cp[0]} in USDT</button></div>`:''}
   ${chErr?`<div class="banner" style="border-color:var(--short)">${chErr}</div>`:''}
+  ${chvCard()}
+  ${chMixCard()}
   <div class="cmdcard" style="padding:6px">
     <canvas id="cm_canvas" style="width:100%;height:470px;display:block;cursor:crosshair"></canvas>
     ${chSigCard()}
     ${chPivPanel()}
+    ${chvNote()}
     ${chOv.sr?`<div style="display:flex;gap:16px;flex-wrap:wrap;font:10px var(--mono);
       color:var(--dim2);padding:6px 4px 2px">
       <span><span style="display:inline-block;width:22px;height:3px;background:var(--long);
@@ -27690,11 +27771,11 @@ function chView(){
         — and is also five times more watched, so a clean break through it tends to run.</div>
     </div>`})():''}
   ${chvPanel()}
-  ${R?(()=>{const V=chVerdict(R);if(!V)return '';
+  ${R?(()=>{const V=chSnap().V,D=chvCur();if(!V)return '';const same=D&&D.dir===V.dir;
     const col=V.dir==='LONG'?'var(--long)':V.dir==='SHORT'?'var(--short)':'var(--dim)';
     return `<div class="cmdcard" style="margin-top:12px;border-color:${col}">
       <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap">
-        <div style="font:800 26px var(--mono);color:${col};letter-spacing:.02em">${V.dir}</div>
+        <div><div class="dim" style="font-size:11px">${H_IV(chHz)} chart only</div><div style="font:800 17px var(--mono);color:${col}">${V.dir==='NO CALL'?'no lean':'leans '+V.dir}</div></div>
         <div style="flex:1 1 260px">
           <div style="font:12px var(--mono);color:var(--dim);margin-bottom:5px">
             <b style="color:var(--long)">${V.long}</b> long ·
@@ -27715,11 +27796,12 @@ function chView(){
         <td>${x.name}</td>
         <td><span class="pill ${x.dir==='FLAT'?'':x.dir}">${x.dir}</span></td>
         <td class="dim">${x.why}</td></tr>`).join('')}</tbody></table>
-      ${(()=>{const P=chPlan(R,V);if(!P)return `<div class="cmdsub" style="margin-top:10px">
+      ${(()=>{const P=chSnap().P;if(!P)return `<div class="cmdsub" style="margin-top:10px">
         No trade drawn: the readings are split, and a level picked to match a direction the chart
         does not have would be a number invented to fill the space.</div>`;
         const dcol=P.dir==='LONG'?'var(--long)':'var(--short)';
         return `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:10px">
+        ${same?'':`<div class="cmdsub"><b style="color:var(--warn)">${D?'No trade shown: the call for this coin is '+D.call+', and this one chart leans '+V.dir+'.':'Checking the other timeframes…'}</b></div><details><summary class="dim" style="cursor:pointer;font-size:12px;margin:6px 0">Show this chart's own levels anyway</summary>`}
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
           <b style="font:13px var(--mono);color:${dcol}">${P.dir==='LONG'?'▲':'▼'} ${P.dir} — the trade this chart implies</b>
           <span style="font:11px var(--mono);color:var(--dim)">risk ${fmt(P.riskPct,2)}% of price ·
@@ -27764,12 +27846,12 @@ function chView(){
           :V.band==='MIXED'?'A majority, but a real minority against it. Treat the size accordingly.'
           :'The chart does not agree with itself. A trade taken here is a coin flip with extra steps.'}
           ${V.flat?' <span style="color:var(--dim2)">'+V.flat+' reading(s) stayed silent and are not counted either way — silence is not a vote against.</span>':''}
-          <br><br>Drawn on the chart above: red band is what you
+          <br><br>${same?'Drawn on the chart above':'Not drawn on the chart, because it does not match the call. If shown'}: red band is what you
           lose if it fails, green band is the first target. The direction is the tally's; the prices
           are the chart's structure, not a forecast. ${P.rr<1.5
             ? '<b style="color:var(--warn)">At '+fmt(P.rr,2)+':1 this is a poor trade even if the direction is right</b> — the nearest level worth targeting is too close to the entry.'
             : 'Anything you place here lands on <b>⭐ VIP FINAL</b> with everything else, and is managed on Paper trade.'}</div>
-      </div>`})()}
+      ${same?'':'</details>'}</div>`})()}
       <div class="cmdsub" style="margin-top:8px">A tally of the readings you can check against the
         candles above — not a model, not a probability, and not a trade. Nothing here is weighted or
         backtested, so treat a 3–2 split as what it is: the chart does not agree with itself. The
@@ -36169,7 +36251,7 @@ function setMode(x){
     loadCmSyms().then(()=>{if(mode==='chart'&&!chK.length&&!chBusy)chLoad()});
     if(chK.length){render();chPaint()}
     else if(!chBusy)chLoad();
-    pollers.push(setInterval(()=>{if(mode==='chart'&&!chBusy&&!typing())chPaint()},1500));
+    pollers.push(setInterval(()=>{if(mode==='chart'&&!chBusy&&!typing()){chPaint();if(Date.now()-chAt>60e3&&!chDrag)chLoad(true)}},1500));
   }
   else if(x==='range')rgStart();
   else if(x==='game')gmBoot();
@@ -36720,8 +36802,7 @@ ROOT.addEventListener('click',e=>{
   if(e.target.id==='cm_btrun'){btRun();return}
   if(e.target.id==='cm_btstop'){btAbort=true;return}
   if(e.target.id==='cm_chplace'||e.target.id==='cm_chedit'){
-    let R2=null;try{R2=chRead()}catch(err){}
-    const P=R2&&chPlan(R2,chVerdict(R2));
+    let P=null;try{P=chSnap().P}catch(err){}   /* exactly the levels on screen */
     if(!P){alert('There is no trade to place — the readings on this chart are split.');return}
     const c={sym:chSym,side:P.dir,entry:P.entry,sl:P.stop,
       t1:P.t1.p,t2:P.t2.p,t3:P.t3.p,horizon:chHz};
